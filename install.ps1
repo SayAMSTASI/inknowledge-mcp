@@ -5,6 +5,7 @@ param(
     [switch]$BuildLocal,
     [switch]$EnableWrite,
     [switch]$EnableDelete,
+    [switch]$UseUserAccount,
     [switch]$UseBasicAuth,
     [switch]$SkipConnectionTest,
     [switch]$SkipCodexRegistration,
@@ -26,10 +27,11 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 & docker info --format '{{.ServerVersion}}' | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Docker Engine недоступен. Запустите Docker Desktop.' }
 
-if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
+if (-not (Test-Path -LiteralPath $envFile -PathType Leaf) -or $UseUserAccount -or $UseBasicAuth) {
     $configureArgs = @{}
     if ($EnableWrite) { $configureArgs.EnableWrite = $true }
     if ($EnableDelete) { $configureArgs.EnableDelete = $true }
+    if ($UseUserAccount) { $configureArgs.UseUserAccount = $true }
     if ($UseBasicAuth) { $configureArgs.UseBasicAuth = $true }
     if ($SkipConnectionTest) { $configureArgs.SkipConnectionTest = $true }
     & (Join-Path $projectDir 'configure-docker.ps1') @configureArgs

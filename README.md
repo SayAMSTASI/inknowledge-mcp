@@ -6,7 +6,7 @@
 
 ## Быстрая установка через Docker
 
-Понадобятся Git, запущенный Docker Desktop и один из способов входа: OAuth 2 `client_id`/`client_secret` либо личная учетная запись InKnowledge для локального Basic Auth.
+Понадобятся Git, запущенный Docker Desktop и один из способов входа: OAuth 2 `client_id`/`client_secret` либо личная учетная запись InKnowledge для локального сессионного входа.
 
 ```powershell
 git clone https://github.com/SayAMSTASI/inknowledge-mcp.git
@@ -16,7 +16,7 @@ Set-Location .\inknowledge-mcp
 
 Установщик один раз скрыто запросит OAuth-секрет, проверит доступ, скачает [готовый multi-arch образ](https://github.com/users/SayAMSTASI/packages/container/package/inknowledge-mcp), выполнит smoke-тест и добавит MCP в Codex. Секрет попадет только в локальный `.env`, который игнорируется Git. Удаление остаётся выключенным; для его явного включения нужны оба ключа: `-EnableWrite -EnableDelete`.
 
-Для работы от имени своей учетной записи используйте `.\install.ps1 -UseBasicAuth -EnableWrite`. Логин вводится в консоли, пароль — в скрытом приглашении. OAuth-приложение в этом режиме не требуется.
+Для работы от имени своей учетной записи используйте `.\install.ps1 -UseUserAccount -EnableWrite`. Логин вводится в консоли, пароль — в скрытом приглашении. OAuth-приложение в этом режиме не требуется.
 
 Если нужно собрать образ из исходников, используйте `.\install.ps1 -EnableWrite -BuildLocal`. На macOS/Linux задайте `INKNOWLEDGE_MCP_BUILD_LOCAL=true` перед запуском `install.sh`.
 
@@ -29,7 +29,7 @@ chmod +x install.sh run-docker.sh
 ./install.sh
 ```
 
-Для Basic Auth на macOS/Linux запустите `INKNOWLEDGE_MCP_AUTH_MODE=basic ./install.sh`.
+Для сессионного входа на macOS/Linux запустите `INKNOWLEDGE_MCP_AUTH_MODE=portal_session ./install.sh`.
 
 В Docker-режиме положите файлы для загрузки в `uploads` и передавайте инструменту путь `/data/uploads/<имя-файла>`. Скачанные MCP файлы появляются в `downloads`, а JSON-шаблоны берутся из `templates`.
 
@@ -45,7 +45,7 @@ GitHub Actions прогоняет тесты и Docker smoke-check для каж
 
 ## Возможности
 
-- OAuth 2.0 `client_credentials` с кэшированием токена или Basic Auth от имени личной учетной записи;
+- OAuth 2.0 `client_credentials` с кэшированием токена или автоматический сессионный вход от имени личной учетной записи;
 - поиск материалов (`/o/content/list`);
 - получение полного содержимого (`/o/content/data`);
 - поиск сразу с содержимым (`/o/content/data/list`);
@@ -75,10 +75,10 @@ MCP не использует cookies и не открывает форму вх
 
 ```powershell
 .\setup.ps1
-.\configure.ps1 -UseBasicAuth -EnableWrite
+.\configure.ps1 -UseUserAccount -EnableWrite
 ```
 
-Скрипт скрыто запросит пароль, сохранит режим `basic` и учетные данные в пользовательских переменных Windows и сразу выполнит запрос чтения. Браузер после этого не нужен. Это удобный режим для одного компьютера, однако пользовательские переменные Windows не являются хранилищем секретов: процессы этого пользователя могут прочитать пароль. Для общей, серверной или длительной установки используйте отдельного сервисного пользователя и OAuth 2.
+Скрипт скрыто запросит пароль, сохранит режим `portal_session`, сам выполнит обычный вход Liferay и проверит запрос чтения. Браузер после этого не нужен. Это удобный режим для одного компьютера, однако пользовательские переменные Windows не являются хранилищем секретов: процессы этого пользователя могут прочитать пароль. Для общей, серверной или длительной установки используйте отдельного сервисного пользователя и OAuth 2. Прямой Basic Auth оставлен для совместимых порталов, но на `kb.modusbi.ru` заблокирован политикой доступа.
 
 Разовая настройка без Docker на Windows:
 
@@ -126,7 +126,7 @@ MCP не использует cookies и не открывает форму вх
 Эквивалент для своей учетной записи (предпочтительно вводить через `configure.ps1`, чтобы пароль не оказался в истории команд):
 
 ```powershell
-[Environment]::SetEnvironmentVariable('INKNOWLEDGE_AUTH_MODE', 'basic', 'User')
+[Environment]::SetEnvironmentVariable('INKNOWLEDGE_AUTH_MODE', 'portal_session', 'User')
 [Environment]::SetEnvironmentVariable('INKNOWLEDGE_USERNAME', '<логин или email>', 'User')
 [Environment]::SetEnvironmentVariable('INKNOWLEDGE_PASSWORD', '<пароль>', 'User')
 ```

@@ -33,6 +33,10 @@ def basic_settings(tmp_path: Path) -> Settings:
     )
 
 
+def portal_session_settings(tmp_path: Path) -> Settings:
+    return replace(basic_settings(tmp_path), auth_mode="portal_session")
+
+
 @pytest.mark.asyncio
 async def test_token_is_cached_and_array_params_are_repeated(tmp_path: Path) -> None:
     token_calls = 0
@@ -97,6 +101,65 @@ async def test_basic_auth_uses_user_credentials_without_oauth_token(tmp_path: Pa
     assert result["ok"] is True
     assert result["authMode"] == "basic"
     assert paths == ["/o/content/list"]
+
+
+@pytest.mark.asyncio
+async def test_portal_session_logs_in_once_and_reuses_cookie(tmp_path: Path) -> None:
+    login_posts = 0
+    search_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal login_posts, search_calls
+        if request.url.path == "/c/portal/login":
+            assert "Mozilla/5.0" in request.headers["User-Agent"]
+            html = (
+                '<form method="post" action="/home?p_auth=token&amp;com_liferay_login=1">'
+                '<input type="hidden" name="formDate" value="123">'
+                "</form>"
+            )
+            return httpx.Response(200, text=html, headers={"set-cookie": "JSESSIONID=abc; Path=/"})
+        if request.url.path == "/home":
+            login_posts += 1
+            assert b"person%40example.test" in request.content
+            assert b"personal-password" in request.content
+            assert request.headers["Origin"] == "https://kb.example.test"
+            return httpx.Response(200, text="<html>Signed in</html>")
+        if request.url.path == "/o/content/list":
+            search_calls += 1
+            assert "JSESSIONID=abc" in request.headers["Cookie"]
+            assert "Authorization" not in request.headers
+            return httpx.Response(200, json={"size": 0, "contentItems": []})
+        return httpx.Response(404)
+
+    async with InKnowledgeClient(
+        portal_session_settings(tmp_path), transport=httpx.MockTransport(handler)
+    ) as client:
+        first = await client.search(q="one")
+        second = await client.search(q="two")
+
+    assert first == second == {"size": 0, "contentItems": []}
+    assert login_posts == 1
+    assert search_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_portal_session_never_sends_credentials_to_another_origin(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(
+            200,
+            text='<form action="https://evil.example/collect?com_liferay_login=1"></form>',
+        )
+
+    async with InKnowledgeClient(
+        portal_session_settings(tmp_path), transport=httpx.MockTransport(handler)
+    ) as client:
+        with pytest.raises(InKnowledgeError, match="outside InKnowledge"):
+            await client.search(q="test")
+
+    assert calls == ["https://kb.example.test/c/portal/login"]
 
 
 @pytest.mark.asyncio

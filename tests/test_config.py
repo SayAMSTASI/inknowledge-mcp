@@ -67,6 +67,23 @@ def test_basic_configuration_status_never_returns_password(
     assert "personal-password" not in repr(result)
 
 
+def test_portal_session_configuration_uses_user_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INKNOWLEDGE_BASE_URL", "https://kb.example.test")
+    monkeypatch.setenv("INKNOWLEDGE_AUTH_MODE", "portal_session")
+    monkeypatch.setenv("INKNOWLEDGE_USERNAME", "person@example.test")
+    monkeypatch.setenv("INKNOWLEDGE_PASSWORD", "personal-password")
+    monkeypatch.delenv("INKNOWLEDGE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("INKNOWLEDGE_CLIENT_SECRET", raising=False)
+
+    result = Settings.from_env()
+
+    assert result.auth_mode == "portal_session"
+    assert result.username == "person@example.test"
+    assert result.password == "personal-password"
+
+
 def test_http_is_rejected_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INKNOWLEDGE_BASE_URL", "http://kb.example.test")
     monkeypatch.setenv("INKNOWLEDGE_CLIENT_ID", "id")

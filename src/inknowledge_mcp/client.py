@@ -3,21 +3,47 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import re
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Iterable, Mapping
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 
-from .config import AUTH_BASIC, Settings
+from .config import AUTH_BASIC, AUTH_OAUTH2, AUTH_PORTAL_SESSION, Settings
+
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class InKnowledgeError(RuntimeError):
     """Safe, credential-free error returned by the InKnowledge client."""
+
+
+class _LoginFormParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.action: str | None = None
+        self.fields: dict[str, str] = {}
+        self._active = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "form" and self.action is None and "com_liferay_login" in (values.get("action") or ""):
+            self.action = values["action"]
+            self._active = True
+        elif tag == "input" and self._active and values.get("name"):
+            self.fields[str(values["name"])] = values.get("value") or ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "form" and self._active:
+            self._active = False
 
 
 def _params(values: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -55,7 +81,7 @@ class InKnowledgeClient:
             verify=settings.verify_ssl,
             follow_redirects=False,
             transport=transport,
-            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.7.0"},
+            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.8.0"},
             auth=(
                 httpx.BasicAuth(settings.username, settings.password)
                 if settings.auth_mode == AUTH_BASIC
@@ -65,6 +91,8 @@ class InKnowledgeClient:
         self._token: str | None = None
         self._token_expires_at = 0.0
         self._token_lock = asyncio.Lock()
+        self._portal_session_authenticated = False
+        self._portal_session_lock = asyncio.Lock()
 
     async def __aenter__(self) -> "InKnowledgeClient":
         return self
@@ -107,6 +135,60 @@ class InKnowledgeClient:
             self._token_expires_at = time.monotonic() + max(1, expires_in - min(30, expires_in // 10))
             return token
 
+    async def _login_portal_session(self, *, force_refresh: bool = False) -> None:
+        if self._portal_session_authenticated and not force_refresh:
+            return
+        async with self._portal_session_lock:
+            if self._portal_session_authenticated and not force_refresh:
+                return
+            browser_headers = {
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 Chrome/140.0 Safari/537.36"
+                ),
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.7",
+            }
+            try:
+                page = await self._http.get(
+                    "/c/portal/login", headers=browser_headers, follow_redirects=True
+                )
+                parser = _LoginFormParser()
+                parser.feed(page.text)
+                if not parser.action:
+                    raise InKnowledgeError("InKnowledge login form was not found")
+                prefix = "_com_liferay_login_web_portlet_LoginPortlet_"
+                parser.fields[prefix + "login"] = self.settings.username
+                parser.fields[prefix + "password"] = self.settings.password
+                parser.fields[prefix + "rememberMe"] = "true"
+                login_url = urljoin(str(page.url), parser.action)
+                parsed_login_url = urlparse(login_url)
+                parsed_base_url = urlparse(self.settings.base_url)
+                if (parsed_login_url.scheme, parsed_login_url.netloc) != (
+                    parsed_base_url.scheme,
+                    parsed_base_url.netloc,
+                ):
+                    raise InKnowledgeError("Refusing to send credentials outside InKnowledge")
+                response = await self._http.post(
+                    login_url,
+                    data=parser.fields,
+                    headers={
+                        **browser_headers,
+                        "Origin": self.settings.base_url,
+                        "Referer": str(page.url),
+                    },
+                    follow_redirects=True,
+                )
+            except httpx.HTTPError as exc:
+                raise InKnowledgeError(
+                    f"Portal session login failed: {exc.__class__.__name__}"
+                ) from exc
+            if response.is_error or (prefix + "password") in response.text:
+                raise InKnowledgeError(
+                    f"Portal session login failed with HTTP {response.status_code}"
+                )
+            self._portal_session_authenticated = True
+
     async def _request(
         self,
         method: str,
@@ -117,6 +199,34 @@ class InKnowledgeClient:
         files: Mapping[str, Any] | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
+        if self.settings.auth_mode == AUTH_PORTAL_SESSION:
+            for attempt in range(2):
+                await self._login_portal_session(force_refresh=attempt == 1)
+                try:
+                    response = await self._http.request(
+                        method,
+                        path,
+                        params=_params(params or {}),
+                        json=json_body,
+                        files=files,
+                        headers={"Referer": self.settings.base_url + "/", **dict(extra_headers or {})},
+                    )
+                except httpx.HTTPError as exc:
+                    raise InKnowledgeError(
+                        f"InKnowledge request {method} {path} failed: {exc.__class__.__name__}"
+                    ) from exc
+                if response.status_code == 401 and attempt == 0:
+                    self._portal_session_authenticated = False
+                    continue
+                if response.is_error:
+                    raise InKnowledgeError(
+                        f"InKnowledge request {method} {path} failed with HTTP {response.status_code}"
+                    )
+                return response
+            raise InKnowledgeError(
+                f"InKnowledge request {method} {path} failed after session refresh"
+            )
+
         if self.settings.auth_mode == AUTH_BASIC:
             try:
                 response = await self._http.request(
@@ -234,7 +344,7 @@ class InKnowledgeClient:
         return await self._json(f"/o/voice-robot/answer/intent/{encoded_intent}", params=params)
 
     async def check_connection(self) -> dict[str, Any]:
-        if self.settings.auth_mode != AUTH_BASIC:
+        if self.settings.auth_mode == AUTH_OAUTH2:
             await self._access_token()
         payload = await self.search(
             groupIds=list(self.settings.group_ids) or None,

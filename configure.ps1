@@ -10,6 +10,7 @@ param(
     [string[]]$UploadRoots,
     [switch]$EnableWrite,
     [switch]$EnableDelete,
+    [switch]$UseUserAccount,
     [switch]$UseBasicAuth,
     [switch]$SkipConnectionTest,
     [switch]$Check
@@ -40,7 +41,7 @@ function Test-ConfiguredValue {
 if ($Check) {
     $authMode = Get-UserEnvironmentValue -Name 'INKNOWLEDGE_AUTH_MODE'
     if ([string]::IsNullOrWhiteSpace($authMode)) { $authMode = 'oauth2_client_credentials' }
-    $required = if ($authMode -eq 'basic') {
+    $required = if ($authMode -in @('basic', 'portal_session')) {
         'INKNOWLEDGE_BASE_URL', 'INKNOWLEDGE_USERNAME', 'INKNOWLEDGE_PASSWORD'
     }
     else {
@@ -61,14 +62,17 @@ if ($Check) {
 if ($EnableDelete -and -not $EnableWrite) {
     throw 'Параметр -EnableDelete требует -EnableWrite.'
 }
+if ($UseUserAccount -and $UseBasicAuth) {
+    throw 'Выберите только один режим: -UseUserAccount или -UseBasicAuth.'
+}
 
 $plainSecret = $null
 $plainPassword = $null
 $secretPointer = [IntPtr]::Zero
 $passwordPointer = [IntPtr]::Zero
 try {
-    $authMode = if ($UseBasicAuth) { 'basic' } else { 'oauth2_client_credentials' }
-    if ($UseBasicAuth) {
+    $authMode = if ($UseUserAccount) { 'portal_session' } elseif ($UseBasicAuth) { 'basic' } else { 'oauth2_client_credentials' }
+    if ($UseUserAccount -or $UseBasicAuth) {
         if ([string]::IsNullOrWhiteSpace($Username)) {
             $Username = Get-UserEnvironmentValue -Name 'INKNOWLEDGE_USERNAME'
         }
@@ -150,12 +154,11 @@ try {
         INKNOWLEDGE_UPLOAD_ROOTS = $uploadRootsValue
         INKNOWLEDGE_TEMPLATE_ROOTS = (Join-Path $projectDir 'templates')
     }
-    foreach ($entry in $settings.GetEnumerator()) {
-        Set-UserEnvironmentValue -Name $entry.Key -Value $entry.Value
-    }
-
     if (-not $SkipConnectionTest) {
-        if ($authMode -eq 'basic') {
+        if ($authMode -eq 'portal_session') {
+            & (Join-Path $projectDir 'test-portal-session.ps1') -BaseUrl $settings.INKNOWLEDGE_BASE_URL -Username $settings.INKNOWLEDGE_USERNAME -Password $plainPassword -LanguageId $settings.INKNOWLEDGE_LANGUAGE_ID
+        }
+        elseif ($authMode -eq 'basic') {
             $credentialBytes = [Text.Encoding]::UTF8.GetBytes("$($settings.INKNOWLEDGE_USERNAME):$plainPassword")
             $headers = @{ Authorization = "Basic $([Convert]::ToBase64String($credentialBytes))" }
         }
@@ -170,8 +173,14 @@ try {
             }
             $headers = @{ Authorization = "Bearer $($tokenResponse.access_token)" }
         }
-        $null = Invoke-RestMethod -Method Get -Uri "$($settings.INKNOWLEDGE_BASE_URL)/o/content/list?from=0&size=1&languageId=ru_RU" -Headers $headers
-        Write-Host "$authMode и чтение InKnowledge проверены."
+        if ($authMode -ne 'portal_session') {
+            $null = Invoke-RestMethod -Method Get -Uri "$($settings.INKNOWLEDGE_BASE_URL)/o/content/list?from=0&size=1&languageId=ru_RU" -Headers $headers
+            Write-Host "$authMode и чтение InKnowledge проверены."
+        }
+    }
+
+    foreach ($entry in $settings.GetEnumerator()) {
+        Set-UserEnvironmentValue -Name $entry.Key -Value $entry.Value
     }
 
     Write-Host 'Настройка сохранена в пользовательских переменных Windows.'

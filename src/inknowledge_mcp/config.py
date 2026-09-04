@@ -12,14 +12,15 @@ class ConfigurationError(ValueError):
 
 AUTH_OAUTH2 = "oauth2_client_credentials"
 AUTH_BASIC = "basic"
-SUPPORTED_AUTH_MODES = {AUTH_OAUTH2, AUTH_BASIC}
+AUTH_PORTAL_SESSION = "portal_session"
+SUPPORTED_AUTH_MODES = {AUTH_OAUTH2, AUTH_BASIC, AUTH_PORTAL_SESSION}
 
 
 def _auth_mode() -> str:
     value = os.getenv("INKNOWLEDGE_AUTH_MODE", AUTH_OAUTH2).strip().lower()
     if value not in SUPPORTED_AUTH_MODES:
         raise ConfigurationError(
-            "INKNOWLEDGE_AUTH_MODE must be oauth2_client_credentials or basic"
+            "INKNOWLEDGE_AUTH_MODE must be oauth2_client_credentials, portal_session, or basic"
         )
     return value
 
@@ -64,8 +65,8 @@ def configuration_status() -> dict[str, object]:
         "writeEnabled": write_enabled,
         "deleteEnabled": write_enabled and delete_enabled,
         "setupCommand": (
-            ".\\configure.ps1 -UseBasicAuth -EnableWrite"
-            if auth_mode == AUTH_BASIC
+            ".\\configure.ps1 -UseUserAccount -EnableWrite"
+            if auth_mode in {AUTH_BASIC, AUTH_PORTAL_SESSION}
             else ".\\configure.ps1 -EnableWrite"
         ),
         "restartRequiredAfterSetup": True,

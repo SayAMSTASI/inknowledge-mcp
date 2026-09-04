@@ -14,7 +14,7 @@ from .templates import TemplateStore
 INSTRUCTIONS = (
     "Use this server to read and, when explicitly enabled, update the configured InKnowledge knowledge base. "
     "Resolve site, folder, document, structure, content, and comment IDs with list/get tools before writes. "
-    "Never invent IDs. Read access follows the configured OAuth service user or Basic Auth account. Portal writes require INKNOWLEDGE_ALLOW_WRITE=true; "
+    "Never invent IDs. Read access follows the configured OAuth service user or personal portal account. Portal writes require INKNOWLEDGE_ALLOW_WRITE=true; "
     "deletes additionally require INKNOWLEDGE_ALLOW_DELETE=true. Upload only files inside INKNOWLEDGE_UPLOAD_ROOTS. "
     "Read templates and manifests only from INKNOWLEDGE_TEMPLATE_ROOTS; preview a manifest before importing it."
 )

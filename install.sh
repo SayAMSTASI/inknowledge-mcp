@@ -22,7 +22,7 @@ if [ ! -f "$ENV_FILE" ]; then
   CLIENT_SECRET=
   USERNAME=
   PASSWORD=
-  if [ "$AUTH_MODE" = "basic" ]; then
+  if [ "$AUTH_MODE" = "portal_session" ] || [ "$AUTH_MODE" = "basic" ]; then
     printf 'InKnowledge login or email: '
     read -r USERNAME
     [ -n "$USERNAME" ] || { echo "Username is required." >&2; exit 1; }
@@ -40,7 +40,7 @@ if [ ! -f "$ENV_FILE" ]; then
     read -r CLIENT_SECRET
     stty echo
   else
-    echo "INKNOWLEDGE_MCP_AUTH_MODE must be oauth2_client_credentials or basic." >&2
+    echo "INKNOWLEDGE_MCP_AUTH_MODE must be oauth2_client_credentials, portal_session, or basic." >&2
     exit 1
   fi
   printf '\nSite ID [20124]: '
