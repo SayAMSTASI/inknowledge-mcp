@@ -11,6 +11,7 @@ def test_docker_image_uses_non_root_runtime_and_stdio_entrypoint() -> None:
 
     assert "USER app" in dockerfile
     assert 'ENTRYPOINT ["python", "-m", "inknowledge_mcp.server"]' in dockerfile
+    assert "COPY pyproject.toml README.md LICENSE ./" in dockerfile
     assert "INKNOWLEDGE_CLIENT_SECRET" not in dockerfile
 
 
