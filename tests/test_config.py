@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from inknowledge_mcp.config import ConfigurationError, Settings
+from inknowledge_mcp.config import ConfigurationError, Settings, configuration_status
 
 
 def test_settings_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -38,4 +38,52 @@ def test_http_is_rejected_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INKNOWLEDGE_CLIENT_SECRET", "secret")
 
     with pytest.raises(ConfigurationError, match="HTTPS"):
+        Settings.from_env()
+
+
+def test_configuration_status_never_returns_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("INKNOWLEDGE_BASE_URL", "https://kb.example.test")
+    monkeypatch.setenv("INKNOWLEDGE_CLIENT_ID", "client-id")
+    monkeypatch.setenv("INKNOWLEDGE_CLIENT_SECRET", "top-secret")
+    monkeypatch.setenv("INKNOWLEDGE_ALLOW_WRITE", "true")
+
+    result = configuration_status()
+
+    assert result["configured"] is True
+    assert result["browserLoginRequired"] is False
+    assert result["writeEnabled"] is True
+    assert "top-secret" not in repr(result)
+
+
+def test_configuration_status_lists_only_missing_variable_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "INKNOWLEDGE_BASE_URL",
+        "INKNOWLEDGE_CLIENT_ID",
+        "INKNOWLEDGE_CLIENT_SECRET",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    result = configuration_status()
+
+    assert result["configured"] is False
+    assert result["missing"] == [
+        "INKNOWLEDGE_BASE_URL",
+        "INKNOWLEDGE_CLIENT_ID",
+        "INKNOWLEDGE_CLIENT_SECRET",
+    ]
+
+
+def test_missing_credentials_points_to_one_time_setup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in (
+        "INKNOWLEDGE_BASE_URL",
+        "INKNOWLEDGE_CLIENT_ID",
+        "INKNOWLEDGE_CLIENT_SECRET",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    with pytest.raises(ConfigurationError, match=r"configure\.ps1 once"):
         Settings.from_env()

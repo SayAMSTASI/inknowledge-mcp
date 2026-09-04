@@ -13,6 +13,7 @@ async def test_mcp_exposes_expected_tools() -> None:
 
     by_name = {tool.name: tool for tool in result.tools}
     assert set(by_name) == {
+        "inknowledge_configuration_status",
         "inknowledge_check_connection",
         "inknowledge_search",
         "inknowledge_get_content",
@@ -57,6 +58,7 @@ async def test_mcp_exposes_expected_tools() -> None:
         "inknowledge_render_structured_content",
         "inknowledge_copy_classification",
     }
+    assert by_name["inknowledge_configuration_status"].annotations.read_only_hint is True
     assert by_name["inknowledge_search"].annotations.read_only_hint is True
     assert by_name["inknowledge_download_document"].annotations.read_only_hint is False
     assert by_name["inknowledge_upload_document"].annotations.destructive_hint is False

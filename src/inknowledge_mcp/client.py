@@ -55,7 +55,7 @@ class InKnowledgeClient:
             verify=settings.verify_ssl,
             follow_redirects=False,
             transport=transport,
-            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.4.0"},
+            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.5.0"},
         )
         self._token: str | None = None
         self._token_expires_at = 0.0

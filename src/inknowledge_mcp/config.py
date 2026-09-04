@@ -10,6 +10,40 @@ class ConfigurationError(ValueError):
     """Raised when required InKnowledge settings are invalid or missing."""
 
 
+REQUIRED_OAUTH_ENV_VARS = (
+    "INKNOWLEDGE_BASE_URL",
+    "INKNOWLEDGE_CLIENT_ID",
+    "INKNOWLEDGE_CLIENT_SECRET",
+)
+
+
+def configuration_status() -> dict[str, object]:
+    """Return credential-free setup diagnostics for MCP hosts and operators."""
+    missing = [name for name in REQUIRED_OAUTH_ENV_VARS if not os.getenv(name, "").strip()]
+    write_enabled = os.getenv("INKNOWLEDGE_ALLOW_WRITE", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    delete_enabled = os.getenv("INKNOWLEDGE_ALLOW_DELETE", "false").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+    return {
+        "configured": not missing,
+        "authMode": "oauth2_client_credentials",
+        "browserLoginRequired": False,
+        "missing": missing,
+        "writeEnabled": write_enabled,
+        "deleteEnabled": write_enabled and delete_enabled,
+        "setupCommand": ".\\configure.ps1 -EnableWrite",
+        "restartRequiredAfterSetup": True,
+    }
+
+
 def _parse_bool(value: str, *, name: str) -> bool:
     normalized = value.strip().lower()
     if normalized in {"1", "true", "yes", "on"}:
@@ -79,17 +113,18 @@ class Settings:
         client_id = os.getenv("INKNOWLEDGE_CLIENT_ID", "").strip()
         client_secret = os.getenv("INKNOWLEDGE_CLIENT_SECRET", "").strip()
 
-        missing = [
-            name
-            for name, value in (
-                ("INKNOWLEDGE_BASE_URL", base_url),
-                ("INKNOWLEDGE_CLIENT_ID", client_id),
-                ("INKNOWLEDGE_CLIENT_SECRET", client_secret),
-            )
-            if not value
-        ]
+        values = {
+            "INKNOWLEDGE_BASE_URL": base_url,
+            "INKNOWLEDGE_CLIENT_ID": client_id,
+            "INKNOWLEDGE_CLIENT_SECRET": client_secret,
+        }
+        missing = [name for name in REQUIRED_OAUTH_ENV_VARS if not values[name]]
         if missing:
-            raise ConfigurationError("Missing required environment variables: " + ", ".join(missing))
+            raise ConfigurationError(
+                "Missing required environment variables: "
+                + ", ".join(missing)
+                + ". Run .\\configure.ps1 once; browser login is not used."
+            )
 
         parsed = urlparse(base_url)
         allow_http = _parse_bool(os.getenv("INKNOWLEDGE_ALLOW_HTTP", "false"), name="INKNOWLEDGE_ALLOW_HTTP")

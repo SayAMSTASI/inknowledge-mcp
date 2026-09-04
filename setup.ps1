@@ -19,4 +19,4 @@ if ($LASTEXITCODE -ne 0) { throw 'Тесты InKnowledge MCP завершили�
 
 Write-Host ''
 Write-Host 'InKnowledge MCP установлен, тесты пройдены.'
-Write-Host 'Следующий шаг: задайте INKNOWLEDGE_BASE_URL, INKNOWLEDGE_CLIENT_ID и INKNOWLEDGE_CLIENT_SECRET.'
+Write-Host 'Следующий шаг: один раз выполните .\configure.ps1 -EnableWrite'

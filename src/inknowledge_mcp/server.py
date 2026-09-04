@@ -7,7 +7,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .client import InKnowledgeClient, InKnowledgeError
-from .config import Settings
+from .config import Settings, configuration_status
 from .templates import TemplateStore
 
 
@@ -19,7 +19,7 @@ INSTRUCTIONS = (
     "Read templates and manifests only from INKNOWLEDGE_TEMPLATE_ROOTS; preview a manifest before importing it."
 )
 
-mcp = MCPServer("InKnowledge", version="0.4.0", instructions=INSTRUCTIONS)
+mcp = MCPServer("InKnowledge", version="0.5.0", instructions=INSTRUCTIONS)
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 DOWNLOAD = ToolAnnotations(
@@ -159,6 +159,12 @@ def _material_summary(value: dict[str, Any] | list[Any]) -> dict[str, Any] | lis
         "contentUrl",
     )
     return {key: value[key] for key in keys if key in value}
+
+
+@mcp.tool(title="Проверить настройку авторизации InKnowledge", annotations=READ_ONLY)
+async def inknowledge_configuration_status() -> dict[str, object]:
+    """Показать готовность OAuth без чтения или раскрытия значений секретов."""
+    return configuration_status()
 
 
 @mcp.tool(title="Проверить подключение к InKnowledge", annotations=READ_ONLY)
