@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Image = 'inknowledge-mcp:local',
+    [string]$Image = 'ghcr.io/sayamstasi/inknowledge-mcp:latest',
     [switch]$Build
 )
 

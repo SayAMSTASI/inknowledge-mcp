@@ -33,6 +33,7 @@ def test_docker_runner_keeps_stdio_and_restricts_mounts() -> None:
     assert '"${templatesDir}:/app/templates:ro"' in runner
     assert "'--cap-drop', 'ALL'" in runner
     assert "'--read-only'" in runner
+    assert "ghcr.io/sayamstasi/inknowledge-mcp:latest" in runner
 
 
 def test_github_workflows_do_not_embed_credentials() -> None:

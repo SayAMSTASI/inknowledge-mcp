@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
-    [string]$Image = 'inknowledge-mcp:local',
+    [string]$Image = 'ghcr.io/sayamstasi/inknowledge-mcp:latest',
     [string]$ServerName = 'inknowledge',
+    [switch]$BuildLocal,
     [switch]$EnableWrite,
     [switch]$EnableDelete,
     [switch]$SkipConnectionTest,
@@ -13,6 +14,10 @@ $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $envFile = Join-Path $projectDir '.env'
 $runner = Join-Path $projectDir 'run-docker.ps1'
+
+if ($BuildLocal -and -not $PSBoundParameters.ContainsKey('Image')) {
+    $Image = 'inknowledge-mcp:local'
+}
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     throw 'Docker Desktop не найден. Установите и запустите Docker Desktop, затем повторите команду.'
@@ -40,9 +45,16 @@ foreach ($name in @('downloads', 'uploads', 'templates')) {
     }
 }
 
-Write-Host 'Собираю Docker-образ...'
-& docker build --tag $Image $projectDir
-if ($LASTEXITCODE -ne 0) { throw 'Сборка Docker-образа завершилась с ошибкой.' }
+if ($BuildLocal) {
+    Write-Host 'Собираю Docker-образ локально...'
+    & docker build --tag $Image $projectDir
+    if ($LASTEXITCODE -ne 0) { throw 'Сборка Docker-образа завершилась с ошибкой.' }
+}
+else {
+    Write-Host "Скачиваю готовый Docker-образ $Image..."
+    & docker pull $Image
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось скачать Docker-образ. Для локальной сборки добавьте -BuildLocal.' }
+}
 
 & docker run --rm --entrypoint python $Image -c 'import inknowledge_mcp; print(inknowledge_mcp.__version__)'
 if ($LASTEXITCODE -ne 0) { throw 'Контейнерный smoke-тест завершился с ошибкой.' }

@@ -14,7 +14,9 @@ Set-Location .\inknowledge-mcp
 .\install.ps1 -EnableWrite
 ```
 
-Установщик один раз скрыто запросит OAuth-секрет, проверит доступ, соберет образ, выполнит smoke-тест и добавит MCP в Codex. Секрет попадет только в локальный `.env`, который игнорируется Git. Удаление остаётся выключенным; для его явного включения нужны оба ключа: `-EnableWrite -EnableDelete`.
+Установщик один раз скрыто запросит OAuth-секрет, проверит доступ, скачает [готовый multi-arch образ](https://github.com/users/SayAMSTASI/packages/container/package/inknowledge-mcp), выполнит smoke-тест и добавит MCP в Codex. Секрет попадет только в локальный `.env`, который игнорируется Git. Удаление остаётся выключенным; для его явного включения нужны оба ключа: `-EnableWrite -EnableDelete`.
+
+Если нужно собрать образ из исходников, используйте `.\install.ps1 -EnableWrite -BuildLocal`. На macOS/Linux задайте `INKNOWLEDGE_MCP_BUILD_LOCAL=true` перед запуском `install.sh`.
 
 На macOS/Linux:
 
@@ -31,7 +33,7 @@ chmod +x install.sh run-docker.sh
 
 ```powershell
 .\configure-docker.ps1 -Check
-docker compose build
+docker compose pull
 .\run-docker.ps1
 ```
 

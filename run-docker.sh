@@ -3,7 +3,7 @@ set -eu
 
 PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ENV_FILE="$PROJECT_DIR/.env"
-IMAGE="${INKNOWLEDGE_MCP_IMAGE:-inknowledge-mcp:local}"
+IMAGE="${INKNOWLEDGE_MCP_IMAGE:-ghcr.io/sayamstasi/inknowledge-mcp:latest}"
 
 command -v docker >/dev/null 2>&1 || {
   echo "Docker CLI is not installed." >&2

@@ -2,7 +2,7 @@ services:
   inknowledge-mcp:
     build:
       context: .
-    image: ${INKNOWLEDGE_MCP_IMAGE:-inknowledge-mcp:local}
+    image: ${INKNOWLEDGE_MCP_IMAGE:-ghcr.io/sayamstasi/inknowledge-mcp:latest}
     stdin_open: true
     init: true
     env_file:

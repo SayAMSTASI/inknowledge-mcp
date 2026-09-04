@@ -3,8 +3,9 @@ set -eu
 
 PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ENV_FILE="$PROJECT_DIR/.env"
-IMAGE="${INKNOWLEDGE_MCP_IMAGE:-inknowledge-mcp:local}"
+IMAGE="${INKNOWLEDGE_MCP_IMAGE:-ghcr.io/sayamstasi/inknowledge-mcp:latest}"
 SERVER_NAME="${INKNOWLEDGE_MCP_SERVER_NAME:-inknowledge}"
+BUILD_LOCAL="${INKNOWLEDGE_MCP_BUILD_LOCAL:-false}"
 
 command -v docker >/dev/null 2>&1 || {
   echo "Docker is not installed." >&2
@@ -54,7 +55,11 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 
 mkdir -p "$PROJECT_DIR/downloads" "$PROJECT_DIR/uploads" "$PROJECT_DIR/templates"
-docker build --tag "$IMAGE" "$PROJECT_DIR"
+if [ "$BUILD_LOCAL" = "true" ]; then
+  docker build --tag "$IMAGE" "$PROJECT_DIR"
+else
+  docker pull "$IMAGE"
+fi
 docker run --rm --entrypoint python "$IMAGE" -c 'import inknowledge_mcp; print(inknowledge_mcp.__version__)'
 
 if command -v codex >/dev/null 2>&1; then
