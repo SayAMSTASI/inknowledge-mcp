@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "kind": "structured-content-template",
+  "name": "Базовая статья InKnowledge",
+  "description": "Стартовый шаблон; перед публикацией сверьте имена contentFields со структурой портала.",
+  "requiredVariables": [
+    "contentStructureId",
+    "title",
+    "summary",
+    "body"
+  ],
+  "defaults": {
+    "viewableBy": "Members"
+  },
+  "payload": {
+    "contentStructureId": "{{ contentStructureId }}",
+    "title": "{{ title }}",
+    "description": "{{ summary }}",
+    "viewableBy": "{{ viewableBy }}",
+    "contentFields": [
+      {
+        "name": "summary",
+        "contentFieldValue": {
+          "data": "{{ summary }}"
+        }
+      },
+      {
+        "name": "body",
+        "contentFieldValue": {
+          "data": "{{ body }}"
+        }
+      }
+    ],
+    "taxonomyCategoryIds": [],
+    "keywords": []
+  }
+}

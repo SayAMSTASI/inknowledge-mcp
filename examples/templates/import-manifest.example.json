@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "kind": "structured-content-manifest",
+  "items": [
+    {
+      "template": "structured-content.json",
+      "siteId": 20124,
+      "variables": {
+        "title": "Как экспортировать отчет в Excel",
+        "summary": "Краткое описание инструкции",
+        "body": "<p>Пошаговая инструкция.</p>"
+      },
+      "taxonomyCategoryIds": [
+        12345
+      ],
+      "keywords": [
+        "Excel",
+        "экспорт"
+      ]
+    },
+    {
+      "template": "structured-content.json",
+      "folderId": 67890,
+      "variables": {
+        "title": "Вложенная статья",
+        "summary": "Материал для выбранной папки",
+        "body": "<p>Содержимое статьи.</p>"
+      },
+      "taxonomyCategoryIds": [
+        12345,
+        12346
+      ],
+      "payloadOverrides": {
+        "viewableBy": "Members"
+      }
+    }
+  ]
+}

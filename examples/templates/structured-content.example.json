@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "kind": "structured-content-template",
+  "name": "Инструкция базы знаний",
+  "description": "Пример локального шаблона. Перед использованием укажите реальный contentStructureId и имена полей структуры.",
+  "requiredVariables": [
+    "title",
+    "summary",
+    "body"
+  ],
+  "defaults": {
+    "viewableBy": "Members"
+  },
+  "payload": {
+    "contentStructureId": 1,
+    "title": "{{ title }}",
+    "description": "{{ summary }}",
+    "viewableBy": "{{ viewableBy }}",
+    "contentFields": [
+      {
+        "name": "summary",
+        "contentFieldValue": {
+          "data": "{{ summary }}"
+        }
+      },
+      {
+        "name": "body",
+        "contentFieldValue": {
+          "data": "{{ body }}"
+        }
+      }
+    ],
+    "taxonomyCategoryIds": [],
+    "keywords": []
+  }
+}

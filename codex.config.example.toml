@@ -1,0 +1,44 @@
+[mcp_servers.inknowledge]
+command = "C:\\ABSOLUTE_PATH\\inknowledge-mcp\\.venv\\Scripts\\python.exe"
+args = ["-m", "inknowledge_mcp.server"]
+cwd = "C:\\ABSOLUTE_PATH\\inknowledge-mcp"
+env_vars = [
+  "INKNOWLEDGE_BASE_URL",
+  "INKNOWLEDGE_CLIENT_ID",
+  "INKNOWLEDGE_CLIENT_SECRET",
+  "INKNOWLEDGE_GROUP_IDS",
+  "INKNOWLEDGE_SITE_ID",
+  "INKNOWLEDGE_LANGUAGE_ID",
+  "INKNOWLEDGE_DOWNLOAD_DIR",
+  "INKNOWLEDGE_MAX_DOWNLOAD_BYTES",
+  "INKNOWLEDGE_ALLOW_WRITE",
+  "INKNOWLEDGE_ALLOW_DELETE",
+  "INKNOWLEDGE_UPLOAD_ROOTS",
+  "INKNOWLEDGE_MAX_UPLOAD_BYTES",
+  "INKNOWLEDGE_TEMPLATE_ROOTS",
+  "INKNOWLEDGE_MAX_TEMPLATE_BYTES",
+  "INKNOWLEDGE_MAX_BATCH_ITEMS",
+  "INKNOWLEDGE_TIMEOUT_SECONDS",
+  "INKNOWLEDGE_VERIFY_SSL",
+]
+startup_timeout_sec = 15
+tool_timeout_sec = 60
+default_tools_approval_mode = "writes"
+
+[mcp_servers.inknowledge.tools.inknowledge_delete_document]
+approval_mode = "prompt"
+
+[mcp_servers.inknowledge.tools.inknowledge_delete_document_folder]
+approval_mode = "prompt"
+
+[mcp_servers.inknowledge.tools.inknowledge_delete_structured_content]
+approval_mode = "prompt"
+
+[mcp_servers.inknowledge.tools.inknowledge_delete_structured_content_folder]
+approval_mode = "prompt"
+
+[mcp_servers.inknowledge.tools.inknowledge_delete_comment]
+approval_mode = "prompt"
+
+[mcp_servers.inknowledge.tools.inknowledge_import_manifest]
+approval_mode = "prompt"

@@ -1,0 +1,531 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+from urllib.parse import quote
+
+import httpx
+
+from .config import Settings
+
+
+class InKnowledgeError(RuntimeError):
+    """Safe, credential-free error returned by the InKnowledge client."""
+
+
+def _params(values: Mapping[str, Any]) -> list[tuple[str, str]]:
+    result: list[tuple[str, str]] = []
+    for key, value in values.items():
+        if value is None or value == "" or value == [] or value == ():
+            continue
+        items: Iterable[Any]
+        if isinstance(value, (list, tuple)):
+            items = value
+        else:
+            items = (value,)
+        for item in items:
+            if isinstance(item, bool):
+                encoded = "true" if item else "false"
+            else:
+                encoded = str(item)
+            result.append((key, encoded))
+    return result
+
+
+def _safe_filename(value: str) -> str:
+    name = Path(value).name.strip()
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name)
+    name = name.rstrip(". ")
+    return name[:180] or "document.bin"
+
+
+class InKnowledgeClient:
+    def __init__(self, settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.settings = settings
+        self._http = httpx.AsyncClient(
+            base_url=settings.base_url,
+            timeout=settings.timeout_seconds,
+            verify=settings.verify_ssl,
+            follow_redirects=False,
+            transport=transport,
+            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.4.0"},
+        )
+        self._token: str | None = None
+        self._token_expires_at = 0.0
+        self._token_lock = asyncio.Lock()
+
+    async def __aenter__(self) -> "InKnowledgeClient":
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.close()
+
+    async def close(self) -> None:
+        await self._http.aclose()
+
+    async def _access_token(self, *, force_refresh: bool = False) -> str:
+        now = time.monotonic()
+        if not force_refresh and self._token and now < self._token_expires_at:
+            return self._token
+        async with self._token_lock:
+            now = time.monotonic()
+            if not force_refresh and self._token and now < self._token_expires_at:
+                return self._token
+            try:
+                response = await self._http.post(
+                    "/o/oauth2/token",
+                    data={
+                        "client_id": self.settings.client_id,
+                        "client_secret": self.settings.client_secret,
+                        "grant_type": "client_credentials",
+                    },
+                    headers={"Accept": "application/json"},
+                )
+            except httpx.HTTPError as exc:
+                raise InKnowledgeError(f"OAuth request failed: {exc.__class__.__name__}") from exc
+            if response.status_code != 200:
+                raise InKnowledgeError(f"OAuth request failed with HTTP {response.status_code}")
+            try:
+                payload = response.json()
+                token = str(payload["access_token"])
+                expires_in = max(1, int(payload.get("expires_in", 600)))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise InKnowledgeError("OAuth response does not contain a valid access token") from exc
+            self._token = token
+            self._token_expires_at = time.monotonic() + max(1, expires_in - min(30, expires_in // 10))
+            return token
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Mapping[str, Any] | None = None,
+        json_body: Mapping[str, Any] | None = None,
+        files: Mapping[str, Any] | None = None,
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> httpx.Response:
+        for attempt in range(2):
+            token = await self._access_token(force_refresh=attempt == 1)
+            try:
+                response = await self._http.request(
+                    method,
+                    path,
+                    params=_params(params or {}),
+                    json=json_body,
+                    files=files,
+                    headers={"Authorization": f"Bearer {token}", **dict(extra_headers or {})},
+                )
+            except httpx.HTTPError as exc:
+                raise InKnowledgeError(f"InKnowledge request {method} {path} failed: {exc.__class__.__name__}") from exc
+            if response.status_code == 401 and attempt == 0:
+                self._token = None
+                continue
+            if response.is_error:
+                raise InKnowledgeError(f"InKnowledge request {method} {path} failed with HTTP {response.status_code}")
+            return response
+        raise InKnowledgeError(f"InKnowledge request {method} {path} failed after token refresh")
+
+    async def _json(self, path: str, *, params: Mapping[str, Any]) -> dict[str, Any] | list[Any]:
+        response = await self._request("GET", path, params=params)
+        return self._response_json(response, path)
+
+    @staticmethod
+    def _response_json(response: httpx.Response, path: str) -> dict[str, Any] | list[Any]:
+        if response.status_code == 204 or not response.content:
+            return {"ok": True, "status": response.status_code}
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise InKnowledgeError(f"InKnowledge endpoint {path} returned invalid JSON") from exc
+
+    def _ensure_write_allowed(self) -> None:
+        if not self.settings.allow_write:
+            raise InKnowledgeError("Write operations are disabled; set INKNOWLEDGE_ALLOW_WRITE=true")
+
+    def ensure_write_allowed(self) -> None:
+        self._ensure_write_allowed()
+
+    def _ensure_delete_allowed(self) -> None:
+        self._ensure_write_allowed()
+        if not self.settings.allow_delete:
+            raise InKnowledgeError("Delete operations are disabled; set INKNOWLEDGE_ALLOW_DELETE=true")
+
+    def _resolve_upload_file(self, value: str) -> Path:
+        if not self.settings.upload_roots:
+            raise InKnowledgeError("Uploads are disabled until INKNOWLEDGE_UPLOAD_ROOTS is configured")
+        path = Path(value).expanduser().resolve()
+        if not path.is_file():
+            raise InKnowledgeError("Upload source is not a regular file")
+        if not any(path.is_relative_to(root) for root in self.settings.upload_roots):
+            raise InKnowledgeError("Refusing to upload a file outside INKNOWLEDGE_UPLOAD_ROOTS")
+        size = path.stat().st_size
+        if size > self.settings.max_upload_bytes:
+            raise InKnowledgeError(
+                f"Upload exceeds INKNOWLEDGE_MAX_UPLOAD_BYTES ({self.settings.max_upload_bytes})"
+            )
+        return path
+
+    async def _headless_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Mapping[str, Any] | None = None,
+        json_body: Mapping[str, Any] | None = None,
+        files: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any] | list[Any]:
+        response = await self._request(method, f"/o/headless-delivery/v1.0{path}", params=params, json_body=json_body, files=files)
+        return self._response_json(response, path)
+
+    def effective_groups(self, group_ids: list[int] | None) -> list[int] | None:
+        if group_ids:
+            return group_ids
+        if self.settings.group_ids:
+            return list(self.settings.group_ids)
+        return None
+
+    async def search(self, **params: Any) -> dict[str, Any] | list[Any]:
+        return await self._json("/o/content/list", params=params)
+
+    async def get_content(self, **params: Any) -> dict[str, Any] | list[Any]:
+        return await self._json("/o/content/data", params=params)
+
+    async def search_with_content(self, **params: Any) -> dict[str, Any] | list[Any]:
+        return await self._json("/o/content/data/list", params=params)
+
+    async def quick_answer(self, **params: Any) -> dict[str, Any] | list[Any]:
+        return await self._json("/o/voice-robot/answer/search/", params=params)
+
+    async def quick_answer_by_intent(self, intent: str, **params: Any) -> dict[str, Any] | list[Any]:
+        encoded_intent = quote(intent, safe="")
+        return await self._json(f"/o/voice-robot/answer/intent/{encoded_intent}", params=params)
+
+    async def check_connection(self) -> dict[str, Any]:
+        await self._access_token()
+        payload = await self.search(
+            groupIds=list(self.settings.group_ids) or None,
+            q=None,
+            **{"from": 0},
+            size=1,
+            languageId=self.settings.language_id,
+        )
+        return {
+            "ok": True,
+            "baseUrl": self.settings.base_url,
+            "languageId": self.settings.language_id,
+            "configuredGroupIds": list(self.settings.group_ids),
+            "sample": payload,
+        }
+
+    async def download_document(
+        self,
+        *,
+        content_id: int,
+        content_type_id: int,
+        filename: str | None = None,
+    ) -> dict[str, Any]:
+        response = await self._request(
+            "GET",
+            "/o/content/download",
+            params={"id": content_id, "contentTypeId": content_type_id},
+        )
+        content = response.content
+        if len(content) > self.settings.max_download_bytes:
+            raise InKnowledgeError(
+                f"Downloaded document exceeds INKNOWLEDGE_MAX_DOWNLOAD_BYTES ({self.settings.max_download_bytes})"
+            )
+        selected_name = _safe_filename(filename or f"inknowledge_{content_id}_{content_type_id}.bin")
+        target_dir = self.settings.download_dir.resolve()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = (target_dir / selected_name).resolve()
+        if target.parent != target_dir:
+            raise InKnowledgeError("Refusing to write outside INKNOWLEDGE_DOWNLOAD_DIR")
+        temporary = target.with_name(target.name + ".tmp")
+        temporary.write_bytes(content)
+        os.replace(temporary, target)
+        return {
+            "path": str(target),
+            "bytes": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "contentType": response.headers.get("content-type", "application/octet-stream"),
+        }
+
+    async def list_documents(
+        self,
+        *,
+        site_id: int | None = None,
+        folder_id: int | None = None,
+        **params: Any,
+    ) -> dict[str, Any] | list[Any]:
+        if (site_id is None) == (folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or folder_id")
+        path = f"/sites/{site_id}/documents" if site_id is not None else f"/document-folders/{folder_id}/documents"
+        return await self._headless_json("GET", path, params=params)
+
+    async def get_document(self, document_id: int) -> dict[str, Any] | list[Any]:
+        return await self._headless_json("GET", f"/documents/{document_id}")
+
+    async def upload_document(
+        self,
+        *,
+        local_path: str,
+        metadata: Mapping[str, Any],
+        site_id: int | None = None,
+        folder_id: int | None = None,
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        if (site_id is None) == (folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or folder_id")
+        source = self._resolve_upload_file(local_path)
+        media_type = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
+        path = f"/sites/{site_id}/documents" if site_id is not None else f"/document-folders/{folder_id}/documents"
+        with source.open("rb") as stream:
+            files = {
+                "file": (source.name, stream, media_type),
+                "document": (None, json.dumps(dict(metadata), ensure_ascii=False), "application/json"),
+            }
+            return await self._headless_json("POST", path, files=files)
+
+    async def update_document(
+        self,
+        *,
+        document_id: int,
+        local_path: str | None,
+        metadata: Mapping[str, Any] | None,
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        if local_path is None and not metadata:
+            raise InKnowledgeError("Provide local_path, metadata, or both")
+        parts: dict[str, Any] = {}
+        if metadata:
+            parts["document"] = (None, json.dumps(dict(metadata), ensure_ascii=False), "application/json")
+        if local_path is None:
+            return await self._headless_json("PATCH", f"/documents/{document_id}", files=parts)
+        source = self._resolve_upload_file(local_path)
+        media_type = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
+        with source.open("rb") as stream:
+            parts["file"] = (source.name, stream, media_type)
+            return await self._headless_json("PATCH", f"/documents/{document_id}", files=parts)
+
+    async def delete_document(self, document_id: int) -> dict[str, Any] | list[Any]:
+        self._ensure_delete_allowed()
+        return await self._headless_json("DELETE", f"/documents/{document_id}")
+
+    async def list_document_folders(
+        self,
+        *,
+        site_id: int | None = None,
+        parent_folder_id: int | None = None,
+        **params: Any,
+    ) -> dict[str, Any] | list[Any]:
+        if (site_id is None) == (parent_folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or parent_folder_id")
+        path = (
+            f"/sites/{site_id}/document-folders"
+            if site_id is not None
+            else f"/document-folders/{parent_folder_id}/document-folders"
+        )
+        return await self._headless_json("GET", path, params=params)
+
+    async def create_document_folder(
+        self,
+        *,
+        payload: Mapping[str, Any],
+        site_id: int | None = None,
+        parent_folder_id: int | None = None,
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        if (site_id is None) == (parent_folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or parent_folder_id")
+        path = (
+            f"/sites/{site_id}/document-folders"
+            if site_id is not None
+            else f"/document-folders/{parent_folder_id}/document-folders"
+        )
+        return await self._headless_json("POST", path, json_body=payload)
+
+    async def update_document_folder(
+        self, document_folder_id: int, payload: Mapping[str, Any]
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        return await self._headless_json("PATCH", f"/document-folders/{document_folder_id}", json_body=payload)
+
+    async def delete_document_folder(self, document_folder_id: int) -> dict[str, Any] | list[Any]:
+        self._ensure_delete_allowed()
+        return await self._headless_json("DELETE", f"/document-folders/{document_folder_id}")
+
+    async def list_content_structures(self, site_id: int, **params: Any) -> dict[str, Any] | list[Any]:
+        return await self._headless_json("GET", f"/sites/{site_id}/content-structures", params=params)
+
+    async def get_content_structure(self, content_structure_id: int) -> dict[str, Any] | list[Any]:
+        return await self._headless_json("GET", f"/content-structures/{content_structure_id}")
+
+    async def list_structured_contents_by_structure(
+        self, content_structure_id: int, **params: Any
+    ) -> dict[str, Any] | list[Any]:
+        return await self._headless_json(
+            "GET", f"/content-structures/{content_structure_id}/structured-contents", params=params
+        )
+
+    async def list_structured_contents(
+        self,
+        *,
+        site_id: int | None = None,
+        folder_id: int | None = None,
+        **params: Any,
+    ) -> dict[str, Any] | list[Any]:
+        if (site_id is None) == (folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or folder_id")
+        path = (
+            f"/sites/{site_id}/structured-contents"
+            if site_id is not None
+            else f"/structured-content-folders/{folder_id}/structured-contents"
+        )
+        return await self._headless_json("GET", path, params=params)
+
+    async def get_structured_content(self, structured_content_id: int) -> dict[str, Any] | list[Any]:
+        return await self._headless_json("GET", f"/structured-contents/{structured_content_id}")
+
+    async def create_structured_content(
+        self,
+        *,
+        payload: Mapping[str, Any],
+        site_id: int | None = None,
+        folder_id: int | None = None,
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        if (site_id is None) == (folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or folder_id")
+        path = (
+            f"/sites/{site_id}/structured-contents"
+            if site_id is not None
+            else f"/structured-content-folders/{folder_id}/structured-contents"
+        )
+        return await self._headless_json("POST", path, json_body=payload)
+
+    async def update_structured_content(
+        self, structured_content_id: int, payload: Mapping[str, Any]
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        return await self._headless_json("PATCH", f"/structured-contents/{structured_content_id}", json_body=payload)
+
+    async def delete_structured_content(self, structured_content_id: int) -> dict[str, Any] | list[Any]:
+        self._ensure_delete_allowed()
+        return await self._headless_json("DELETE", f"/structured-contents/{structured_content_id}")
+
+    async def render_structured_content(
+        self, structured_content_id: int, template_id: int
+    ) -> dict[str, Any]:
+        path = (
+            f"/o/headless-delivery/v1.0/structured-contents/{structured_content_id}"
+            f"/rendered-content/{template_id}"
+        )
+        response = await self._request(
+            "GET", path, extra_headers={"Accept": "text/html"}
+        )
+        return {
+            "structuredContentId": structured_content_id,
+            "templateId": template_id,
+            "contentType": response.headers.get("content-type", "text/html"),
+            "html": response.text,
+        }
+
+    async def list_structured_content_folders(
+        self,
+        *,
+        site_id: int | None = None,
+        parent_folder_id: int | None = None,
+        **params: Any,
+    ) -> dict[str, Any] | list[Any]:
+        if (site_id is None) == (parent_folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or parent_folder_id")
+        path = (
+            f"/sites/{site_id}/structured-content-folders"
+            if site_id is not None
+            else f"/structured-content-folders/{parent_folder_id}/structured-content-folders"
+        )
+        return await self._headless_json("GET", path, params=params)
+
+    async def get_structured_content_folder(self, folder_id: int) -> dict[str, Any] | list[Any]:
+        return await self._headless_json("GET", f"/structured-content-folders/{folder_id}")
+
+    async def create_structured_content_folder(
+        self,
+        *,
+        payload: Mapping[str, Any],
+        site_id: int | None = None,
+        parent_folder_id: int | None = None,
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        if (site_id is None) == (parent_folder_id is None):
+            raise InKnowledgeError("Specify exactly one of site_id or parent_folder_id")
+        path = (
+            f"/sites/{site_id}/structured-content-folders"
+            if site_id is not None
+            else f"/structured-content-folders/{parent_folder_id}/structured-content-folders"
+        )
+        return await self._headless_json("POST", path, json_body=payload)
+
+    async def update_structured_content_folder(
+        self, folder_id: int, payload: Mapping[str, Any]
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        return await self._headless_json(
+            "PATCH", f"/structured-content-folders/{folder_id}", json_body=payload
+        )
+
+    async def delete_structured_content_folder(self, folder_id: int) -> dict[str, Any] | list[Any]:
+        self._ensure_delete_allowed()
+        return await self._headless_json("DELETE", f"/structured-content-folders/{folder_id}")
+
+    @staticmethod
+    def _comment_collection_path(target_type: str, target_id: int) -> str:
+        normalized = target_type.strip().lower().replace("-", "_")
+        prefixes = {
+            "document": "documents",
+            "structured_content": "structured-contents",
+            "comment": "comments",
+        }
+        try:
+            prefix = prefixes[normalized]
+        except KeyError as exc:
+            raise InKnowledgeError(
+                "target_type must be document, structured_content, or comment"
+            ) from exc
+        return f"/{prefix}/{target_id}/comments"
+
+    async def list_comments(
+        self, *, target_type: str, target_id: int, **params: Any
+    ) -> dict[str, Any] | list[Any]:
+        return await self._headless_json(
+            "GET", self._comment_collection_path(target_type, target_id), params=params
+        )
+
+    async def get_comment(self, comment_id: int) -> dict[str, Any] | list[Any]:
+        return await self._headless_json("GET", f"/comments/{comment_id}")
+
+    async def create_comment(
+        self, *, target_type: str, target_id: int, text: str
+    ) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        return await self._headless_json(
+            "POST",
+            self._comment_collection_path(target_type, target_id),
+            json_body={"text": text},
+        )
+
+    async def update_comment(self, comment_id: int, text: str) -> dict[str, Any] | list[Any]:
+        self._ensure_write_allowed()
+        return await self._headless_json("PUT", f"/comments/{comment_id}", json_body={"text": text})
+
+    async def delete_comment(self, comment_id: int) -> dict[str, Any] | list[Any]:
+        self._ensure_delete_allowed()
+        return await self._headless_json("DELETE", f"/comments/{comment_id}")
