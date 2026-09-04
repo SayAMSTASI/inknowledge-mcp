@@ -81,7 +81,7 @@ class InKnowledgeClient:
             verify=settings.verify_ssl,
             follow_redirects=False,
             transport=transport,
-            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.8.0"},
+            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.8.1"},
             auth=(
                 httpx.BasicAuth(settings.username, settings.password)
                 if settings.auth_mode == AUTH_BASIC
@@ -346,19 +346,33 @@ class InKnowledgeClient:
     async def check_connection(self) -> dict[str, Any]:
         if self.settings.auth_mode == AUTH_OAUTH2:
             await self._access_token()
-        payload = await self.search(
-            groupIds=list(self.settings.group_ids) or None,
-            q=None,
-            **{"from": 0},
-            size=1,
-            languageId=self.settings.language_id,
-        )
+        headless_sample: dict[str, Any] | list[Any] | None = None
+        if self.settings.auth_mode == AUTH_OAUTH2 and self.settings.site_id is not None:
+            headless_sample = await self.list_structured_contents(
+                site_id=self.settings.site_id, page=1, pageSize=1
+            )
+        custom_search_available = True
+        try:
+            payload = await self.search(
+                groupIds=list(self.settings.group_ids) or None,
+                q=None,
+                **{"from": 0},
+                size=1,
+                languageId=self.settings.language_id,
+            )
+        except InKnowledgeError as exc:
+            if headless_sample is None or "HTTP 403" not in str(exc):
+                raise
+            custom_search_available = False
+            payload = headless_sample
         return {
             "ok": True,
             "baseUrl": self.settings.base_url,
             "authMode": self.settings.auth_mode,
             "languageId": self.settings.language_id,
             "configuredGroupIds": list(self.settings.group_ids),
+            "customSearchAvailable": custom_search_available,
+            "headlessSample": headless_sample,
             "sample": payload,
         }
 

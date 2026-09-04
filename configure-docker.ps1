@@ -166,8 +166,26 @@ try {
             $headers = @{ Authorization = "Bearer $($tokenResponse.access_token)" }
         }
         if ($authMode -ne 'portal_session') {
-            $null = Invoke-RestMethod -Method Get -Uri "$($settings.INKNOWLEDGE_BASE_URL)/o/content/list?from=0&size=1&languageId=ru_RU" -Headers $headers
-            Write-Host "$authMode и чтение InKnowledge проверены."
+            if ($authMode -eq 'oauth2_client_credentials') {
+                try {
+                    $null = Invoke-RestMethod -Method Get -Uri "$($settings.INKNOWLEDGE_BASE_URL)/o/headless-delivery/v1.0/sites/$SiteId/structured-contents?pageSize=1" -Headers $headers
+                }
+                catch {
+                    throw 'OAuth-токен получен, но Headless Delivery вернул отказ. В приложении включите Liferay.Headless.Delivery.everything.read/write, выберите Client Credentials User и выдайте этому пользователю права на целевой сайт.'
+                }
+                Write-Host 'OAuth и Headless Delivery проверены.'
+                try {
+                    $null = Invoke-RestMethod -Method Get -Uri "$($settings.INKNOWLEDGE_BASE_URL)/o/content/list?from=0&size=1&languageId=ru_RU" -Headers $headers
+                    Write-Host 'Расширенный поиск InKnowledge доступен.'
+                }
+                catch {
+                    Write-Warning 'Headless Delivery работает, но расширенный поиск /o/content/list недоступен этому OAuth-приложению.'
+                }
+            }
+            else {
+                $null = Invoke-RestMethod -Method Get -Uri "$($settings.INKNOWLEDGE_BASE_URL)/o/content/list?from=0&size=1&languageId=ru_RU" -Headers $headers
+                Write-Host "$authMode и чтение InKnowledge проверены."
+            }
         }
     }
 

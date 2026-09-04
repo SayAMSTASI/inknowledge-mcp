@@ -84,6 +84,30 @@ async def test_401_refreshes_token_once(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_oauth_connection_accepts_headless_when_custom_search_is_forbidden(
+    tmp_path: Path,
+) -> None:
+    cfg = replace(settings(tmp_path), site_id=1159472)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/o/oauth2/token":
+            return httpx.Response(200, json={"access_token": "token", "expires_in": 600})
+        assert request.headers["Authorization"] == "Bearer token"
+        if request.url.path == "/o/headless-delivery/v1.0/sites/1159472/structured-contents":
+            return httpx.Response(200, json={"totalCount": 4, "items": [{"id": 9}]})
+        if request.url.path == "/o/content/list":
+            return httpx.Response(403)
+        return httpx.Response(404)
+
+    async with InKnowledgeClient(cfg, transport=httpx.MockTransport(handler)) as client:
+        result = await client.check_connection()
+
+    assert result["ok"] is True
+    assert result["customSearchAvailable"] is False
+    assert result["sample"] == {"totalCount": 4, "items": [{"id": 9}]}
+
+
+@pytest.mark.asyncio
 async def test_basic_auth_uses_user_credentials_without_oauth_token(tmp_path: Path) -> None:
     paths: list[str] = []
 
