@@ -5,6 +5,7 @@ param(
     [switch]$BuildLocal,
     [switch]$EnableWrite,
     [switch]$EnableDelete,
+    [switch]$UseBasicAuth,
     [switch]$SkipConnectionTest,
     [switch]$SkipCodexRegistration,
     [switch]$ForceCodexRegistration
@@ -29,6 +30,7 @@ if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
     $configureArgs = @{}
     if ($EnableWrite) { $configureArgs.EnableWrite = $true }
     if ($EnableDelete) { $configureArgs.EnableDelete = $true }
+    if ($UseBasicAuth) { $configureArgs.UseBasicAuth = $true }
     if ($SkipConnectionTest) { $configureArgs.SkipConnectionTest = $true }
     & (Join-Path $projectDir 'configure-docker.ps1') @configureArgs
 }

@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import httpx
 
-from .config import Settings
+from .config import AUTH_BASIC, Settings
 
 
 class InKnowledgeError(RuntimeError):
@@ -55,7 +55,12 @@ class InKnowledgeClient:
             verify=settings.verify_ssl,
             follow_redirects=False,
             transport=transport,
-            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.5.0"},
+            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.7.0"},
+            auth=(
+                httpx.BasicAuth(settings.username, settings.password)
+                if settings.auth_mode == AUTH_BASIC
+                else None
+            ),
         )
         self._token: str | None = None
         self._token_expires_at = 0.0
@@ -112,6 +117,26 @@ class InKnowledgeClient:
         files: Mapping[str, Any] | None = None,
         extra_headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
+        if self.settings.auth_mode == AUTH_BASIC:
+            try:
+                response = await self._http.request(
+                    method,
+                    path,
+                    params=_params(params or {}),
+                    json=json_body,
+                    files=files,
+                    headers=dict(extra_headers or {}),
+                )
+            except httpx.HTTPError as exc:
+                raise InKnowledgeError(
+                    f"InKnowledge request {method} {path} failed: {exc.__class__.__name__}"
+                ) from exc
+            if response.is_error:
+                raise InKnowledgeError(
+                    f"InKnowledge request {method} {path} failed with HTTP {response.status_code}"
+                )
+            return response
+
         for attempt in range(2):
             token = await self._access_token(force_refresh=attempt == 1)
             try:
@@ -209,7 +234,8 @@ class InKnowledgeClient:
         return await self._json(f"/o/voice-robot/answer/intent/{encoded_intent}", params=params)
 
     async def check_connection(self) -> dict[str, Any]:
-        await self._access_token()
+        if self.settings.auth_mode != AUTH_BASIC:
+            await self._access_token()
         payload = await self.search(
             groupIds=list(self.settings.group_ids) or None,
             q=None,
@@ -220,6 +246,7 @@ class InKnowledgeClient:
         return {
             "ok": True,
             "baseUrl": self.settings.base_url,
+            "authMode": self.settings.auth_mode,
             "languageId": self.settings.language_id,
             "configuredGroupIds": list(self.settings.group_ids),
             "sample": payload,

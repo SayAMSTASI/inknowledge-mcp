@@ -10,16 +10,39 @@ class ConfigurationError(ValueError):
     """Raised when required InKnowledge settings are invalid or missing."""
 
 
-REQUIRED_OAUTH_ENV_VARS = (
-    "INKNOWLEDGE_BASE_URL",
-    "INKNOWLEDGE_CLIENT_ID",
-    "INKNOWLEDGE_CLIENT_SECRET",
-)
+AUTH_OAUTH2 = "oauth2_client_credentials"
+AUTH_BASIC = "basic"
+SUPPORTED_AUTH_MODES = {AUTH_OAUTH2, AUTH_BASIC}
+
+
+def _auth_mode() -> str:
+    value = os.getenv("INKNOWLEDGE_AUTH_MODE", AUTH_OAUTH2).strip().lower()
+    if value not in SUPPORTED_AUTH_MODES:
+        raise ConfigurationError(
+            "INKNOWLEDGE_AUTH_MODE must be oauth2_client_credentials or basic"
+        )
+    return value
+
+
+def _required_env_vars(auth_mode: str) -> tuple[str, ...]:
+    credentials = (
+        ("INKNOWLEDGE_CLIENT_ID", "INKNOWLEDGE_CLIENT_SECRET")
+        if auth_mode == AUTH_OAUTH2
+        else ("INKNOWLEDGE_USERNAME", "INKNOWLEDGE_PASSWORD")
+    )
+    return ("INKNOWLEDGE_BASE_URL", *credentials)
 
 
 def configuration_status() -> dict[str, object]:
     """Return credential-free setup diagnostics for MCP hosts and operators."""
-    missing = [name for name in REQUIRED_OAUTH_ENV_VARS if not os.getenv(name, "").strip()]
+    try:
+        auth_mode = _auth_mode()
+        auth_mode_error = None
+    except ConfigurationError as exc:
+        auth_mode = os.getenv("INKNOWLEDGE_AUTH_MODE", "").strip().lower()
+        auth_mode_error = str(exc)
+    required = _required_env_vars(auth_mode) if auth_mode in SUPPORTED_AUTH_MODES else ("INKNOWLEDGE_AUTH_MODE",)
+    missing = [name for name in required if not os.getenv(name, "").strip()]
     write_enabled = os.getenv("INKNOWLEDGE_ALLOW_WRITE", "false").strip().lower() in {
         "1",
         "true",
@@ -33,13 +56,18 @@ def configuration_status() -> dict[str, object]:
         "on",
     }
     return {
-        "configured": not missing,
-        "authMode": "oauth2_client_credentials",
+        "configured": not missing and auth_mode_error is None,
+        "authMode": auth_mode,
         "browserLoginRequired": False,
         "missing": missing,
+        "configurationError": auth_mode_error,
         "writeEnabled": write_enabled,
         "deleteEnabled": write_enabled and delete_enabled,
-        "setupCommand": ".\\configure.ps1 -EnableWrite",
+        "setupCommand": (
+            ".\\configure.ps1 -UseBasicAuth -EnableWrite"
+            if auth_mode == AUTH_BASIC
+            else ".\\configure.ps1 -EnableWrite"
+        ),
         "restartRequiredAfterSetup": True,
     }
 
@@ -90,8 +118,11 @@ def _parse_optional_positive_int(value: str, *, name: str) -> int | None:
 @dataclass(frozen=True, slots=True)
 class Settings:
     base_url: str
-    client_id: str
-    client_secret: str
+    client_id: str = ""
+    client_secret: str = ""
+    auth_mode: str = AUTH_OAUTH2
+    username: str = ""
+    password: str = ""
     language_id: str = "ru_RU"
     group_ids: tuple[int, ...] = ()
     site_id: int | None = None
@@ -110,15 +141,20 @@ class Settings:
     @classmethod
     def from_env(cls) -> "Settings":
         base_url = os.getenv("INKNOWLEDGE_BASE_URL", "").strip().rstrip("/")
+        auth_mode = _auth_mode()
         client_id = os.getenv("INKNOWLEDGE_CLIENT_ID", "").strip()
         client_secret = os.getenv("INKNOWLEDGE_CLIENT_SECRET", "").strip()
+        username = os.getenv("INKNOWLEDGE_USERNAME", "").strip()
+        password = os.getenv("INKNOWLEDGE_PASSWORD", "")
 
         values = {
             "INKNOWLEDGE_BASE_URL": base_url,
             "INKNOWLEDGE_CLIENT_ID": client_id,
             "INKNOWLEDGE_CLIENT_SECRET": client_secret,
+            "INKNOWLEDGE_USERNAME": username,
+            "INKNOWLEDGE_PASSWORD": password,
         }
-        missing = [name for name in REQUIRED_OAUTH_ENV_VARS if not values[name]]
+        missing = [name for name in _required_env_vars(auth_mode) if not values[name]]
         if missing:
             raise ConfigurationError(
                 "Missing required environment variables: "
@@ -160,6 +196,9 @@ class Settings:
             base_url=base_url,
             client_id=client_id,
             client_secret=client_secret,
+            auth_mode=auth_mode,
+            username=username,
+            password=password,
             language_id=os.getenv("INKNOWLEDGE_LANGUAGE_ID", "ru_RU").strip() or "ru_RU",
             group_ids=_parse_group_ids(os.getenv("INKNOWLEDGE_GROUP_IDS", "")),
             site_id=_parse_optional_positive_int(os.getenv("INKNOWLEDGE_SITE_ID", ""), name="INKNOWLEDGE_SITE_ID"),

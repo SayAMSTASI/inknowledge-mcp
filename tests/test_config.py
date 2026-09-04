@@ -32,6 +32,41 @@ def test_settings_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     assert result.allow_delete is False
 
 
+def test_basic_auth_settings_require_user_credentials(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    monkeypatch.setenv("INKNOWLEDGE_BASE_URL", "https://kb.example.test")
+    monkeypatch.setenv("INKNOWLEDGE_AUTH_MODE", "basic")
+    monkeypatch.setenv("INKNOWLEDGE_USERNAME", "person@example.test")
+    monkeypatch.setenv("INKNOWLEDGE_PASSWORD", "personal-password")
+    monkeypatch.setenv("INKNOWLEDGE_DOWNLOAD_DIR", str(tmp_path))
+    monkeypatch.delenv("INKNOWLEDGE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("INKNOWLEDGE_CLIENT_SECRET", raising=False)
+
+    result = Settings.from_env()
+
+    assert result.auth_mode == "basic"
+    assert result.username == "person@example.test"
+    assert result.password == "personal-password"
+    assert result.client_id == ""
+    assert result.client_secret == ""
+
+
+def test_basic_configuration_status_never_returns_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("INKNOWLEDGE_BASE_URL", "https://kb.example.test")
+    monkeypatch.setenv("INKNOWLEDGE_AUTH_MODE", "basic")
+    monkeypatch.setenv("INKNOWLEDGE_USERNAME", "person@example.test")
+    monkeypatch.setenv("INKNOWLEDGE_PASSWORD", "personal-password")
+
+    result = configuration_status()
+
+    assert result["configured"] is True
+    assert result["authMode"] == "basic"
+    assert "personal-password" not in repr(result)
+
+
 def test_http_is_rejected_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INKNOWLEDGE_BASE_URL", "http://kb.example.test")
     monkeypatch.setenv("INKNOWLEDGE_CLIENT_ID", "id")

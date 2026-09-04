@@ -21,6 +21,18 @@ def settings(tmp_path: Path) -> Settings:
     )
 
 
+def basic_settings(tmp_path: Path) -> Settings:
+    return Settings(
+        base_url="https://kb.example.test",
+        auth_mode="basic",
+        username="person@example.test",
+        password="personal-password",
+        group_ids=(101,),
+        download_dir=tmp_path,
+        max_download_bytes=1024,
+    )
+
+
 @pytest.mark.asyncio
 async def test_token_is_cached_and_array_params_are_repeated(tmp_path: Path) -> None:
     token_calls = 0
@@ -65,6 +77,26 @@ async def test_401_refreshes_token_once(tmp_path: Path) -> None:
 
     assert result == {"size": 0, "contentItems": []}
     assert issued == 2
+
+
+@pytest.mark.asyncio
+async def test_basic_auth_uses_user_credentials_without_oauth_token(tmp_path: Path) -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        assert request.headers["Authorization"].startswith("Basic ")
+        assert request.headers["Authorization"] == "Basic cGVyc29uQGV4YW1wbGUudGVzdDpwZXJzb25hbC1wYXNzd29yZA=="
+        return httpx.Response(200, json={"size": 0, "contentItems": []})
+
+    async with InKnowledgeClient(
+        basic_settings(tmp_path), transport=httpx.MockTransport(handler)
+    ) as client:
+        result = await client.check_connection()
+
+    assert result["ok"] is True
+    assert result["authMode"] == "basic"
+    assert paths == ["/o/content/list"]
 
 
 @pytest.mark.asyncio

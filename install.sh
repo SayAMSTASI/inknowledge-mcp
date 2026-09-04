@@ -6,6 +6,7 @@ ENV_FILE="$PROJECT_DIR/.env"
 IMAGE="${INKNOWLEDGE_MCP_IMAGE:-ghcr.io/sayamstasi/inknowledge-mcp:latest}"
 SERVER_NAME="${INKNOWLEDGE_MCP_SERVER_NAME:-inknowledge}"
 BUILD_LOCAL="${INKNOWLEDGE_MCP_BUILD_LOCAL:-false}"
+AUTH_MODE="${INKNOWLEDGE_MCP_AUTH_MODE:-oauth2_client_credentials}"
 
 command -v docker >/dev/null 2>&1 || {
   echo "Docker is not installed." >&2
@@ -17,17 +18,35 @@ if [ ! -f "$ENV_FILE" ]; then
   printf 'InKnowledge URL [https://kb.modusbi.ru]: '
   read -r BASE_URL
   BASE_URL=${BASE_URL:-https://kb.modusbi.ru}
-  printf 'OAuth client ID: '
-  read -r CLIENT_ID
-  [ -n "$CLIENT_ID" ] || { echo "Client ID is required." >&2; exit 1; }
-  printf 'OAuth client secret: '
-  stty -echo
-  read -r CLIENT_SECRET
-  stty echo
+  CLIENT_ID=
+  CLIENT_SECRET=
+  USERNAME=
+  PASSWORD=
+  if [ "$AUTH_MODE" = "basic" ]; then
+    printf 'InKnowledge login or email: '
+    read -r USERNAME
+    [ -n "$USERNAME" ] || { echo "Username is required." >&2; exit 1; }
+    printf 'InKnowledge password: '
+    stty -echo
+    read -r PASSWORD
+    stty echo
+    [ -n "$PASSWORD" ] || { echo "Password is required." >&2; exit 1; }
+  elif [ "$AUTH_MODE" = "oauth2_client_credentials" ]; then
+    printf 'OAuth client ID: '
+    read -r CLIENT_ID
+    [ -n "$CLIENT_ID" ] || { echo "Client ID is required." >&2; exit 1; }
+    printf 'OAuth client secret: '
+    stty -echo
+    read -r CLIENT_SECRET
+    stty echo
+  else
+    echo "INKNOWLEDGE_MCP_AUTH_MODE must be oauth2_client_credentials or basic." >&2
+    exit 1
+  fi
   printf '\nSite ID [20124]: '
   read -r SITE_ID
   SITE_ID=${SITE_ID:-20124}
-  case "$BASE_URL$CLIENT_ID$CLIENT_SECRET$SITE_ID" in
+  case "$BASE_URL$AUTH_MODE$CLIENT_ID$CLIENT_SECRET$USERNAME$PASSWORD$SITE_ID" in
     *"
 "*) echo "Multiline values are not supported." >&2; exit 1 ;;
   esac
@@ -35,8 +54,11 @@ if [ ! -f "$ENV_FILE" ]; then
   {
     printf '%s\n' '# Local secrets for InKnowledge MCP. Never commit this file.'
     printf 'INKNOWLEDGE_BASE_URL=%s\n' "$BASE_URL"
+    printf 'INKNOWLEDGE_AUTH_MODE=%s\n' "$AUTH_MODE"
     printf 'INKNOWLEDGE_CLIENT_ID=%s\n' "$CLIENT_ID"
     printf 'INKNOWLEDGE_CLIENT_SECRET=%s\n' "$CLIENT_SECRET"
+    printf 'INKNOWLEDGE_USERNAME=%s\n' "$USERNAME"
+    printf 'INKNOWLEDGE_PASSWORD=%s\n' "$PASSWORD"
     printf 'INKNOWLEDGE_GROUP_IDS=\n'
     printf 'INKNOWLEDGE_LANGUAGE_ID=ru_RU\n'
     printf 'INKNOWLEDGE_SITE_ID=%s\n' "$SITE_ID"

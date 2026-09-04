@@ -6,8 +6,11 @@ $projectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $python = Join-Path $projectDir '.venv\Scripts\python.exe'
 $settingNames = @(
     'INKNOWLEDGE_BASE_URL',
+    'INKNOWLEDGE_AUTH_MODE',
     'INKNOWLEDGE_CLIENT_ID',
     'INKNOWLEDGE_CLIENT_SECRET',
+    'INKNOWLEDGE_USERNAME',
+    'INKNOWLEDGE_PASSWORD',
     'INKNOWLEDGE_GROUP_IDS',
     'INKNOWLEDGE_SITE_ID',
     'INKNOWLEDGE_LANGUAGE_ID',
