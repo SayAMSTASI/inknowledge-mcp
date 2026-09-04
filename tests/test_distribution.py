@@ -45,3 +45,11 @@ def test_github_workflows_do_not_embed_credentials() -> None:
     assert "secrets.GITHUB_TOKEN" in workflows
     assert "INKNOWLEDGE_CLIENT_SECRET" not in workflows
     assert "packages: write" in workflows
+
+
+def test_local_runner_loads_user_settings_without_embedding_secrets() -> None:
+    runner = (ROOT / "run.ps1").read_text(encoding="utf-8")
+
+    assert "GetEnvironmentVariable($name, 'User')" in runner
+    assert "Push-Location $projectDir" in runner
+    assert "INKNOWLEDGE_CLIENT_SECRET=" not in runner

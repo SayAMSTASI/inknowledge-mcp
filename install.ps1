@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$Image = 'ghcr.io/sayamstasi/inknowledge-mcp:latest',
     [string]$ServerName = 'inknowledge',
@@ -70,7 +70,8 @@ if (-not $SkipCodexRegistration) {
             $alreadyRegistered = $false
         }
         if (-not $alreadyRegistered) {
-            & $codex.Source mcp add $ServerName -- powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runner -Image $Image
+            $powerShellHost = if (Get-Command pwsh.exe -ErrorAction SilentlyContinue) { 'pwsh.exe' } else { 'powershell.exe' }
+            & $codex.Source mcp add $ServerName -- $powerShellHost -NoProfile -ExecutionPolicy Bypass -File $runner -Image $Image
             if ($LASTEXITCODE -ne 0) { throw 'Не удалось зарегистрировать MCP в Codex.' }
         }
         else {
