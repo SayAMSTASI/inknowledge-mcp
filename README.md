@@ -1,6 +1,41 @@
 # InKnowledge MCP
 
-Локальный MCP-сервер для чтения и безопасного изменения базы знаний InKnowledge. Поиск использует API InKnowledge, а документы, папки и структурированный контент — штатный Liferay Headless Delivery API, опубликованный самим порталом. Сервер предназначен для Codex/ChatGPT Desktop и других MCP-хостов, поддерживающих STDIO.
+[![CI](https://github.com/SayAMSTASI/inknowledge-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/SayAMSTASI/inknowledge-mcp/actions/workflows/ci.yml)
+
+Локальный MCP-сервер для чтения и безопасного изменения базы знаний InKnowledge. Поиск использует API InKnowledge, а документы, папки и структурированный контент — штатный Liferay Headless Delivery API, опубликованный самим порталом. Сервер работает как STDIO MCP в Codex/ChatGPT Desktop и других совместимых хостах.
+
+## Быстрая установка через Docker
+
+Понадобятся Git, запущенный Docker Desktop и OAuth 2 `client_id`/`client_secret`, созданные администратором InKnowledge.
+
+```powershell
+git clone https://github.com/SayAMSTASI/inknowledge-mcp.git
+Set-Location .\inknowledge-mcp
+.\install.ps1 -EnableWrite
+```
+
+Установщик один раз скрыто запросит OAuth-секрет, проверит доступ, соберет образ, выполнит smoke-тест и добавит MCP в Codex. Секрет попадет только в локальный `.env`, который игнорируется Git. Удаление остаётся выключенным; для его явного включения нужны оба ключа: `-EnableWrite -EnableDelete`.
+
+На macOS/Linux:
+
+```bash
+git clone https://github.com/SayAMSTASI/inknowledge-mcp.git
+cd inknowledge-mcp
+chmod +x install.sh run-docker.sh
+./install.sh
+```
+
+В Docker-режиме положите файлы для загрузки в `uploads` и передавайте инструменту путь `/data/uploads/<имя-файла>`. Скачанные MCP файлы появляются в `downloads`, а JSON-шаблоны берутся из `templates`.
+
+Ручные Docker-команды для диагностики:
+
+```powershell
+.\configure-docker.ps1 -Check
+docker compose build
+.\run-docker.ps1
+```
+
+GitHub Actions прогоняет тесты и Docker smoke-check для каждого pull request. Ветка `main` и теги `v*` также публикуют multi-arch образ в GitHub Container Registry.
 
 ## Возможности
 
@@ -30,7 +65,7 @@
 
 MCP не использует cookies и не открывает форму входа. Он получает технический OAuth-токен по `client_id` и `client_secret`, кэширует его и автоматически запрашивает новый после истечения срока. Пользователь входит в портал только один раз для создания OAuth-приложения; после настройки ежедневный вход в браузере не нужен.
 
-Разовая настройка на Windows:
+Разовая настройка без Docker на Windows:
 
 ```powershell
 .\setup.ps1
@@ -49,7 +84,7 @@ MCP не использует cookies и не открывает форму вх
 
 Администратор InKnowledge должен создать OAuth 2.0 приложение с клиентским профилем «Сервер без локального интерфейса» и выбрать отдельного сервисного пользователя. Для чтения нужны области API содержимого. Для записи добавьте области Headless Delivery для документов, папок, структурированного контента и комментариев. Права MCP в любом случае ограничены правами сервисного пользователя.
 
-## 2. Установить
+## 2. Альтернатива: установка без Docker
 
 Из PowerShell в этой папке:
 
@@ -105,11 +140,19 @@ MCP не использует cookies и не открывает форму вх
 
 ## 4. Подключить к Codex
 
-Для текущего проекта готовая конфигурация уже записана в `..\.codex\config.toml`. Секреты передаются по именам через `env_vars`, а не хранятся в TOML. После настройки переменных среды перезапустите Codex.
+При Docker-установке `install.ps1` сам вызывает `codex mcp add` и регистрирует `run-docker.ps1` как STDIO-сервер. Если запись с именем `inknowledge` уже есть, он её не затирает. Замена включается явно параметром `-ForceCodexRegistration`.
+
+Для ручной Docker-регистрации:
+
+```powershell
+codex mcp add inknowledge -- powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ABSOLUTE_PATH\inknowledge-mcp\run-docker.ps1"
+```
+
+Для локальной Python-установки готовая конфигурация уже записана в `..\.codex\config.toml`. Секреты передаются по именам через `env_vars`, а не хранятся в TOML. После настройки переменных среды перезапустите Codex.
 
 Если папку MCP нужно перенести в другой проект, скопируйте блок из `codex.config.example.toml` в пользовательский `~/.codex/config.toml` или проектный `.codex/config.toml` и замените `C:\ABSOLUTE_PATH` на реальный абсолютный путь.
 
-В ChatGPT Desktop то же подключение можно добавить через **Settings → MCP servers → Add server**, выбрав STDIO и команду:
+В MCP-хосте с ручной настройкой выберите STDIO и команду:
 
 ```text
 C:\ABSOLUTE_PATH\inknowledge-mcp\.venv\Scripts\python.exe -m inknowledge_mcp.server

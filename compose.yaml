@@ -1,0 +1,24 @@
+services:
+  inknowledge-mcp:
+    build:
+      context: .
+    image: ${INKNOWLEDGE_MCP_IMAGE:-inknowledge-mcp:local}
+    stdin_open: true
+    init: true
+    env_file:
+      - .env
+    environment:
+      INKNOWLEDGE_DOWNLOAD_DIR: /app/downloads
+      INKNOWLEDGE_UPLOAD_ROOTS: /data/uploads
+      INKNOWLEDGE_TEMPLATE_ROOTS: /app/templates
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./downloads:/app/downloads
+      - ./uploads:/data/uploads:ro
+      - ./templates:/app/templates:ro
