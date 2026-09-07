@@ -72,6 +72,86 @@ def _safe_filename(value: str) -> str:
     return name[:180] or "document.bin"
 
 
+def _writable_content_field(field: Mapping[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {"name": field["name"]}
+    if "contentFieldValue" in field:
+        value = field.get("contentFieldValue")
+        result["contentFieldValue"] = dict(value) if isinstance(value, Mapping) else value
+    nested = field.get("nestedContentFields")
+    if isinstance(nested, list) and nested:
+        result["nestedContentFields"] = [_writable_content_field(item) for item in nested]
+    return result
+
+
+def _merge_content_fields(
+    current: list[Mapping[str, Any]], changes: list[Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    result = [_writable_content_field(field) for field in current]
+    positions: dict[str, list[int]] = {}
+    for index, field in enumerate(result):
+        positions.setdefault(str(field.get("name", "")), []).append(index)
+
+    used: dict[str, int] = {}
+    for change in changes:
+        writable = _writable_content_field(change)
+        name = str(writable.get("name", ""))
+        occurrence = used.get(name, 0)
+        matching = positions.get(name, [])
+        if occurrence < len(matching):
+            index = matching[occurrence]
+            existing = result[index]
+            merged = dict(existing)
+            if "nestedContentFields" in writable:
+                merged["nestedContentFields"] = _merge_content_fields(
+                    existing.get("nestedContentFields", []),
+                    writable["nestedContentFields"],
+                )
+                writable = {key: value for key, value in writable.items() if key != "nestedContentFields"}
+            merged.update(writable)
+            result[index] = merged
+            used[name] = occurrence + 1
+        else:
+            result.append(writable)
+            positions.setdefault(name, []).append(len(result) - 1)
+            used[name] = occurrence + 1
+    return result
+
+
+def _structured_content_put_payload(
+    current: Mapping[str, Any], changes: Mapping[str, Any]
+) -> dict[str, Any]:
+    writable_keys = (
+        "contentStructureId",
+        "datePublished",
+        "description",
+        "description_i18n",
+        "friendlyUrlPath",
+        "friendlyUrlPath_i18n",
+        "keywords",
+        "title",
+        "title_i18n",
+    )
+    result = {key: current[key] for key in writable_keys if key in current}
+    current_fields = current.get("contentFields")
+    if isinstance(current_fields, list):
+        result["contentFields"] = [_writable_content_field(field) for field in current_fields]
+
+    categories = current.get("taxonomyCategories")
+    if isinstance(categories, list) and categories:
+        result["taxonomyCategoryIds"] = [
+            category["id"] for category in categories if isinstance(category, Mapping) and "id" in category
+        ]
+
+    for key, value in changes.items():
+        if key == "contentFields" and isinstance(value, list):
+            result["contentFields"] = _merge_content_fields(current_fields or [], value)
+        else:
+            result[key] = value
+    if not result.get("title"):
+        raise InKnowledgeError("A full structured content update requires its existing title")
+    return result
+
+
 class InKnowledgeClient:
     def __init__(self, settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.settings = settings
@@ -566,6 +646,22 @@ class InKnowledgeClient:
         self, structured_content_id: int, payload: Mapping[str, Any]
     ) -> dict[str, Any] | list[Any]:
         self._ensure_write_allowed()
+        if "contentFields" in payload:
+            current = await self.get_structured_content(structured_content_id)
+            if isinstance(current, Mapping):
+                fields = current.get("contentFields")
+                has_repeatable_field = isinstance(fields, list) and any(
+                    bool(field.get("repeatable"))
+                    for field in fields
+                    if isinstance(field, Mapping)
+                )
+                if has_repeatable_field:
+                    replacement = _structured_content_put_payload(current, payload)
+                    return await self._headless_json(
+                        "PUT",
+                        f"/structured-contents/{structured_content_id}",
+                        json_body=replacement,
+                    )
         return await self._headless_json("PATCH", f"/structured-contents/{structured_content_id}", json_body=payload)
 
     async def delete_structured_content(self, structured_content_id: int) -> dict[str, Any] | list[Any]:

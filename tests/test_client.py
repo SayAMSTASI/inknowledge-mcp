@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -290,6 +291,76 @@ async def test_patch_structured_content_and_delete_204(tmp_path: Path) -> None:
     assert calls == [
         ("PATCH", "/o/headless-delivery/v1.0/structured-contents/10"),
         ("DELETE", "/o/headless-delivery/v1.0/documents/20"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_repeatable_structured_content_fields_use_full_put(tmp_path: Path) -> None:
+    cfg = replace(settings(tmp_path), allow_write=True)
+    calls: list[tuple[str, str]] = []
+    current = {
+        "id": 10,
+        "contentStructureId": 55,
+        "title": "Protocol",
+        "description": "",
+        "friendlyUrlPath": "protocol",
+        "keywords": [],
+        "taxonomyCategories": [{"id": 7, "name": "Protocols"}],
+        "contentFields": [
+            {
+                "name": "alternative_title",
+                "contentFieldValue": {"data": "Protocol"},
+                "dataType": "string",
+                "label": "Alternative title",
+                "nestedContentFields": [],
+                "repeatable": True,
+            },
+            {
+                "name": "content",
+                "contentFieldValue": {"data": "Old"},
+                "dataType": "html",
+                "label": "Content",
+                "nestedContentFields": [],
+                "repeatable": False,
+            },
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/o/oauth2/token":
+            return httpx.Response(200, json={"access_token": "token", "expires_in": 600})
+        calls.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json=current)
+        assert request.method == "PUT"
+        body = json.loads(request.content)
+        assert body == {
+            "contentStructureId": 55,
+            "description": "",
+            "friendlyUrlPath": "protocol",
+            "keywords": [],
+            "title": "Protocol",
+            "contentFields": [
+                {
+                    "name": "alternative_title",
+                    "contentFieldValue": {"data": "Protocol"},
+                },
+                {"name": "content", "contentFieldValue": {"data": "New"}},
+            ],
+            "taxonomyCategoryIds": [7],
+        }
+        return httpx.Response(200, json={**current, "contentFields": body["contentFields"]})
+
+    async with InKnowledgeClient(cfg, transport=httpx.MockTransport(handler)) as client:
+        updated = await client.update_structured_content(
+            10,
+            {"contentFields": [{"name": "content", "contentFieldValue": {"data": "New"}}]},
+        )
+
+    assert updated["contentFields"][1]["contentFieldValue"]["data"] == "New"
+    assert calls == [
+        ("GET", "/o/headless-delivery/v1.0/structured-contents/10"),
+        ("PUT", "/o/headless-delivery/v1.0/structured-contents/10"),
     ]
 
 
