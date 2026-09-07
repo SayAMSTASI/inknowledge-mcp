@@ -305,7 +305,9 @@ async def test_repeatable_structured_content_fields_use_full_put(tmp_path: Path)
         "description": "",
         "friendlyUrlPath": "protocol",
         "keywords": [],
-        "taxonomyCategories": [{"id": 7, "name": "Protocols"}],
+        "taxonomyCategories": [
+            {"taxonomyCategoryId": 7, "taxonomyCategoryName": "Protocols"}
+        ],
         "contentFields": [
             {
                 "name": "alternative_title",

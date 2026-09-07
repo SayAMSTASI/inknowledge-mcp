@@ -138,9 +138,12 @@ def _structured_content_put_payload(
 
     categories = current.get("taxonomyCategories")
     if isinstance(categories, list) and categories:
-        result["taxonomyCategoryIds"] = [
-            category["id"] for category in categories if isinstance(category, Mapping) and "id" in category
+        category_ids = [
+            category.get("id", category.get("taxonomyCategoryId"))
+            for category in categories
+            if isinstance(category, Mapping)
         ]
+        result["taxonomyCategoryIds"] = [category_id for category_id in category_ids if category_id]
 
     for key, value in changes.items():
         if key == "contentFields" and isinstance(value, list):
