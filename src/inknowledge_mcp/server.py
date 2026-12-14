@@ -19,7 +19,7 @@ INSTRUCTIONS = (
     "Read templates and manifests only from INKNOWLEDGE_TEMPLATE_ROOTS; preview a manifest before importing it."
 )
 
-mcp = MCPServer("InKnowledge", version="0.5.0", instructions=INSTRUCTIONS)
+mcp = MCPServer("InKnowledge", version="0.8.2", instructions=INSTRUCTIONS)
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 DOWNLOAD = ToolAnnotations(
@@ -520,6 +520,46 @@ async def inknowledge_update_structured_content(
 ) -> dict[str, Any] | list[Any]:
     """Частично обновить статью или другой структурированный материал."""
     return await get_client().update_structured_content(structured_content_id, payload)
+
+
+@mcp.tool(title="Прочитать XML и статус статьи InKnowledge", annotations=READ_ONLY)
+async def inknowledge_get_journal_article(
+    structured_content_id: Annotated[int, Field(gt=0)],
+    journal_version_id: Annotated[int | None, Field(gt=0)] = None,
+) -> dict[str, Any]:
+    """Прочитать последнюю версию статьи: XML, статус, номер версии. Требуется доступ Journal API."""
+    return await get_client().get_journal_article(structured_content_id, journal_version_id=journal_version_id)
+
+
+@mcp.tool(title="Создать статью черновиком InKnowledge", annotations=CREATE_WRITE)
+async def inknowledge_create_structured_content_draft(
+    site_id: Annotated[int, Field(gt=0)],
+    content_structure_id: Annotated[int, Field(gt=0)],
+    title: Annotated[str, Field(min_length=1)],
+    content_xml: Annotated[str, Field(description="Journal XML по выбранной структуре, корневой элемент root; HTML внутри dynamic-content.")],
+    folder_id: Annotated[int, Field(ge=0)] = 0,
+    description: str = "",
+) -> dict[str, Any]:
+    """Создать сразу черновик без промежуточной публикации. Проверить статус повторным чтением."""
+    return await get_client().create_structured_content_draft(
+        site_id=site_id, content_structure_id=content_structure_id, title=title,
+        content_xml=content_xml, folder_id=folder_id, description=description,
+    )
+
+
+@mcp.tool(title="Сохранить существующую статью черновиком InKnowledge", annotations=ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False,
+))
+async def inknowledge_save_structured_content_draft(
+    structured_content_id: Annotated[int, Field(gt=0)],
+    content_xml: Annotated[str | None, Field(description="Новый Journal XML; без него сохранить существующее содержимое.")] = None,
+    current_version: Annotated[bool, Field(description="true: перевести текущую последнюю версию в черновик (влияет на публикацию), без правки XML. false: сохранить редакцию черновиком; прежняя опубликованная версия может остаться доступна.")] = False,
+    journal_version_id: Annotated[int | None, Field(gt=0, description="Journal ID версии для статьи, недоступной в Headless; принадлежность статье проверяется.")] = None,
+) -> dict[str, Any]:
+    """Работает и для ранее созданных/опубликованных статей. Старый ID разрешается в последнюю версию. Возвращает readback со status=2. Требуется Journal API."""
+    return await get_client().save_structured_content_draft(
+        structured_content_id, content_xml=content_xml, current_version=current_version, journal_version_id=journal_version_id,
+    )
 
 
 @mcp.tool(title="Удалить структурированный материал InKnowledge", annotations=DELETE_WRITE)

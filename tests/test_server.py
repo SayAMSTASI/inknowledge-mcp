@@ -14,6 +14,9 @@ async def test_mcp_exposes_expected_tools() -> None:
     by_name = {tool.name: tool for tool in result.tools}
     assert set(by_name) == {
         "inknowledge_configuration_status",
+        "inknowledge_get_journal_article",
+        "inknowledge_create_structured_content_draft",
+        "inknowledge_save_structured_content_draft",
         "inknowledge_check_connection",
         "inknowledge_search",
         "inknowledge_get_content",
@@ -71,3 +74,20 @@ async def test_mcp_exposes_expected_tools() -> None:
     assert by_name["inknowledge_preview_import_manifest"].annotations.read_only_hint is True
     assert by_name["inknowledge_import_manifest"].annotations.destructive_hint is False
     assert by_name["inknowledge_copy_classification"].annotations.destructive_hint is True
+
+
+@pytest.mark.asyncio
+async def test_save_draft_tool_forwards_journal_version_id(monkeypatch):
+    from unittest.mock import AsyncMock
+    from inknowledge_mcp import server
+    fake_client = AsyncMock()
+    fake_client.save_structured_content_draft.return_value = {"id": "12", "status": 2}
+    monkeypatch.setattr(server, "get_client", lambda: fake_client)
+    async with Client(mcp) as client:
+        result = await client.call_tool("inknowledge_save_structured_content_draft", {
+            "structured_content_id": 10, "journal_version_id": 12,
+        })
+    assert not result.is_error
+    fake_client.save_structured_content_draft.assert_awaited_once_with(
+        10, content_xml=None, current_version=False, journal_version_id=12,
+    )

@@ -468,3 +468,153 @@ async def test_content_structure_routes_support_template_discovery(tmp_path: Pat
         "/o/headless-delivery/v1.0/content-structures/55",
         "/o/headless-delivery/v1.0/content-structures/55/structured-contents",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current_version", [False, True])
+async def test_existing_published_article_draft_resolves_latest_and_verifies(tmp_path, current_version):
+    calls = []
+    article = {"id": 12, "groupId": 101, "articleId": "A", "version": 1.3,
+               "folderId": 8, "resourcePrimKey": "10", "status": 0, "content": '<root><dynamic-element name="a" /></root>'}
+    def handler(request):
+        if request.method == "GET":
+            assert request.url.path.endswith("/structured-contents/10")
+            calls.append(("Headless", {"id": 10}))
+            return httpx.Response(200, json={"id": 10, "siteId": 101, "key": "A"})
+        command = json.loads(request.content)
+        operation, params = next(iter(command.items()))
+        calls.append((operation, params))
+        if operation.endswith("get-latest-article") or operation.endswith("get-article"):
+            if len(calls) == 2:
+                assert operation.endswith("get-latest-article")
+                assert params == {"groupId": 101, "articleId": "A", "status": -1}
+                return httpx.Response(200, json=[article])
+            assert params == {"id": 13}
+            return httpx.Response(200, json=[{**article, "id": 13, "status": 2}])
+        assert params["version"] == 1.3
+        if current_version:
+            assert operation.endswith("update-status")
+            assert params["status"] == 2
+        else:
+            assert operation.endswith("update-article")
+            assert params["content"] == article["content"]
+            assert params["serviceContext"]["workflowAction"] == 2
+        return httpx.Response(200, json=[{"id": 13}])
+    cfg = replace(basic_settings(tmp_path), allow_write=True)
+    async with InKnowledgeClient(cfg, transport=httpx.MockTransport(handler)) as client:
+        result = await client.save_structured_content_draft(10, current_version=current_version)
+    assert result["status"] == 2
+    assert len(calls) == 4
+
+
+@pytest.mark.asyncio
+async def test_create_draft_never_calls_headless_publish(tmp_path):
+    calls = []
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/api/jsonws/invoke"
+        operation, params = next(iter(json.loads(request.content).items()))
+        calls.append(operation)
+        if operation.endswith("get-structure"):
+            return httpx.Response(200, json=[{"structureKey": "STRUCTURE"}])
+        if operation.endswith("add-article"):
+            assert params["serviceContext"] == {"workflowAction": 2}
+            assert params["folderId"] == 8
+            assert params["ddmStructureKey"] == "STRUCTURE"
+            return httpx.Response(200, json=[{"id": 15}])
+        return httpx.Response(200, json=[{"id": 15, "status": 2}])
+    async with InKnowledgeClient(replace(basic_settings(tmp_path), allow_write=True), transport=httpx.MockTransport(handler)) as client:
+        result = await client.create_structured_content_draft(site_id=101, content_structure_id=55, title="Draft", content_xml="<root />", folder_id=8)
+    assert result["id"] == 15
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_draft_write_gate_prevents_all_requests(tmp_path):
+    def handler(request):
+        pytest.fail("write-disabled draft must not make requests")
+    async with InKnowledgeClient(basic_settings(tmp_path), transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(InKnowledgeError, match="disabled"):
+            await client.save_structured_content_draft(10)
+        with pytest.raises(InKnowledgeError, match="disabled"):
+            await client.create_structured_content_draft(site_id=101, content_structure_id=55, title="Draft", content_xml="<root />")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result", [{"exception": "secret detail"}, {"error": "secret detail"}, []])
+async def test_journal_rejects_application_errors_without_exposing_details(tmp_path, result):
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": 10, "siteId": 101, "key": "A"})
+        return httpx.Response(200, json=result)
+    async with InKnowledgeClient(basic_settings(tmp_path), transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(InKnowledgeError, match="Journal API failed") as error:
+            await client.get_journal_article(10)
+    assert "secret detail" not in str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_draft_readback_rejects_unconfirmed_status(tmp_path):
+    async with InKnowledgeClient(basic_settings(tmp_path), transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"id": 10, "status": 0}]))) as client:
+        with pytest.raises(InKnowledgeError, match="not confirmed"):
+            await client._verify_journal_draft({"id": 10})
+
+
+@pytest.mark.parametrize("xml", ["broken", "<other />", '<!DOCTYPE root [<!ENTITY x "a">]><root />'])
+def test_draft_xml_validation(xml):
+    with pytest.raises(InKnowledgeError):
+        InKnowledgeClient._validate_journal_xml(xml)
+
+
+@pytest.mark.asyncio
+async def test_status_only_draft_rejects_content_changes(tmp_path):
+    async with InKnowledgeClient(replace(basic_settings(tmp_path), allow_write=True)) as client:
+        with pytest.raises(InKnowledgeError, match="omit content_xml"):
+            await client.save_structured_content_draft(10, content_xml="<root />", current_version=True)
+
+
+@pytest.mark.asyncio
+async def test_journal_session_sends_csrf_and_no_xml_in_query(tmp_path):
+    def handler(request):
+        assert request.url.params["p_auth"] == "csrf123"
+        assert "content" not in request.url.params
+        return httpx.Response(200, json=[{"id": 10, "status": 2}])
+    async with InKnowledgeClient(portal_session_settings(tmp_path), transport=httpx.MockTransport(handler)) as client:
+        client._portal_session_authenticated = True
+        client._portal_csrf_token = "csrf123"
+        result = await client._journal("/journal.journalarticle/get-article", {"id": 10})
+    assert result["status"] == 2
+
+
+@pytest.mark.parametrize("html,expected", [("Liferay.authToken = 'abc123';", "abc123"), ('authToken: "xyz789"', "xyz789"), ("<html />", None)])
+def test_portal_csrf_token_extraction(html, expected):
+    assert InKnowledgeClient._extract_portal_csrf_token(html) == expected
+
+@pytest.mark.asyncio
+async def test_headless_journal_identity_mismatch_blocks_mutation(tmp_path):
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"id": 10, "siteId": 101, "key": "A"})
+        assert list(json.loads(request.content)) == ["/journal.journalarticle/get-latest-article"]
+        return httpx.Response(200, json={"id": 10, "resourcePrimKey": "11", "groupId": "101", "articleId": "A"})
+    cfg = replace(basic_settings(tmp_path), allow_write=True)
+    async with InKnowledgeClient(cfg, transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(InKnowledgeError, match="identities do not match"):
+            await client.save_structured_content_draft(10)
+
+@pytest.mark.asyncio
+async def test_draft_only_journal_version_requires_matching_resource_id(tmp_path):
+    article = {"id": "12", "resourcePrimKey": "10", "groupId": "101", "articleId": "A", "status": 2}
+    def handler(request):
+        assert request.method == "POST"
+        command = json.loads(request.content)
+        operation, params = next(iter(command.items()))
+        if operation.endswith("get-latest-article"):
+            assert params == {"groupId": "101", "articleId": "A", "status": -1}
+        else:
+            assert params == {"id": 12}
+        return httpx.Response(200, json=article)
+    async with InKnowledgeClient(basic_settings(tmp_path), transport=httpx.MockTransport(handler)) as client:
+        assert await client.get_journal_article(10, journal_version_id=12) == article
+        with pytest.raises(InKnowledgeError, match="does not belong"):
+            await client.get_journal_article(11, journal_version_id=12)

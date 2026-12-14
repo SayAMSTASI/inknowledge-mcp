@@ -8,6 +8,7 @@ import mimetypes
 import os
 import re
 import time
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -164,7 +165,7 @@ class InKnowledgeClient:
             verify=settings.verify_ssl,
             follow_redirects=False,
             transport=transport,
-            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.8.1"},
+            headers={"Accept": "application/json", "User-Agent": "inknowledge-mcp/0.8.2"},
             auth=(
                 httpx.BasicAuth(settings.username, settings.password)
                 if settings.auth_mode == AUTH_BASIC
@@ -175,6 +176,7 @@ class InKnowledgeClient:
         self._token_expires_at = 0.0
         self._token_lock = asyncio.Lock()
         self._portal_session_authenticated = False
+        self._portal_csrf_token: str | None = None
         self._portal_session_lock = asyncio.Lock()
 
     async def __aenter__(self) -> "InKnowledgeClient":
@@ -271,6 +273,12 @@ class InKnowledgeClient:
                     f"Portal session login failed with HTTP {response.status_code}"
                 )
             self._portal_session_authenticated = True
+            self._portal_csrf_token = self._extract_portal_csrf_token(response.text)
+
+    @staticmethod
+    def _extract_portal_csrf_token(html: str) -> str | None:
+        match = re.search(r"(?:Liferay\.)?authToken\s*[:=]\s*['\"]([A-Za-z0-9]+)['\"]", html)
+        return match.group(1) if match else None
 
     async def _request(
         self,
@@ -627,6 +635,119 @@ class InKnowledgeClient:
 
     async def get_structured_content(self, structured_content_id: int) -> dict[str, Any] | list[Any]:
         return await self._headless_json("GET", f"/structured-contents/{structured_content_id}")
+
+    async def _journal(self, operation: str, parameters: Mapping[str, Any]) -> dict[str, Any]:
+        # JSONWS invoke keeps article XML and serviceContext out of query strings.
+        params = None
+        if self.settings.auth_mode == AUTH_PORTAL_SESSION:
+            await self._login_portal_session()
+            if not self._portal_csrf_token:
+                page = await self._request("GET", "/")
+                self._portal_csrf_token = self._extract_portal_csrf_token(page.text)
+            if not self._portal_csrf_token:
+                raise InKnowledgeError("Portal CSRF token is unavailable for Journal API")
+            params = {"p_auth": self._portal_csrf_token}
+        response = await self._request(
+            "POST", "/api/jsonws/invoke",
+            json_body={operation: dict(parameters)}, params=params,
+        )
+        result = self._response_json(response, "/api/jsonws/invoke")
+        if isinstance(result, list) and len(result) == 1:
+            result = result[0]
+        if not isinstance(result, dict) or "exception" in result or "error" in result:
+            raise InKnowledgeError("Journal API failed; check portal permissions and API availability")
+        return result
+
+    async def get_journal_article(
+        self, structured_content_id: int, *, journal_version_id: int | None = None,
+    ) -> dict[str, Any]:
+        # Headless exposes resourcePrimKey as id and the Journal articleId as key.
+        # Never interpret the public ID as a Journal version primary key.
+        operation = "/journal.journalarticle/get-article"
+        if journal_version_id is None:
+            article = await self.get_structured_content(structured_content_id)
+            if not isinstance(article, dict) or str(article.get("id")) != str(structured_content_id):
+                raise InKnowledgeError("Headless article identity could not be verified")
+            group_id, key = article.get("siteId"), article.get("key")
+        else:
+            # Draft-only resources may not exist in Headless Delivery.
+            article = await self._journal(operation, {"id": journal_version_id})
+            if (str(article.get("id")) != str(journal_version_id)
+                    or str(article.get("resourcePrimKey")) != str(structured_content_id)):
+                raise InKnowledgeError("Journal version does not belong to the requested article")
+            group_id, key = article.get("groupId"), article.get("articleId")
+        if not group_id or not key:
+            raise InKnowledgeError("Headless article did not provide its site and Journal key")
+        # get-article(groupId, articleId) can prefer an older public version.
+        # STATUS_ANY=-1 is needed to include the most recent draft revision.
+        journal = await self._journal("/journal.journalarticle/get-latest-article", {
+            "groupId": group_id, "articleId": key, "status": -1,
+        })
+        if (str(journal.get("resourcePrimKey")) != str(structured_content_id)
+                or str(journal.get("groupId")) != str(group_id)
+                or str(journal.get("articleId")) != str(key)):
+            raise InKnowledgeError("Headless and Journal article identities do not match")
+        return journal
+
+    @staticmethod
+    def _validate_journal_xml(content_xml: str) -> None:
+        if "<!DOCTYPE" in content_xml.upper() or "<!ENTITY" in content_xml.upper():
+            raise InKnowledgeError("Journal XML must not contain DTDs or entities")
+        try:
+            root = ET.fromstring(content_xml)
+        except ET.ParseError as exc:
+            raise InKnowledgeError("Invalid Journal XML") from exc
+        if root.tag != "root":
+            raise InKnowledgeError("Journal XML must have a root element named root")
+
+    async def _verify_journal_draft(self, result: Mapping[str, Any]) -> dict[str, Any]:
+        article = await self._journal("/journal.journalarticle/get-article", {"id": result["id"]})
+        if str(article.get("status")) != "2":
+            raise InKnowledgeError(
+                f"Journal write completed for article version ID {result['id']}, but draft status was not confirmed"
+            )
+        return article
+
+    async def create_structured_content_draft(
+        self, *, site_id: int, content_structure_id: int, title: str,
+        content_xml: str, folder_id: int = 0, description: str = "",
+    ) -> dict[str, Any]:
+        self._ensure_write_allowed()
+        self._validate_journal_xml(content_xml)
+        structure = await self._journal("/ddm.ddmstructure/get-structure", {"structureId": content_structure_id})
+        result = await self._journal("/journal.journalarticle/add-article", {
+            "groupId": site_id, "folderId": folder_id,
+            "titleMap": {self.settings.language_id: title},
+            "descriptionMap": {self.settings.language_id: description},
+            "content": content_xml, "ddmStructureKey": structure["structureKey"],
+            "ddmTemplateKey": "",
+            "serviceContext": {"workflowAction": 2},
+        })
+        return await self._verify_journal_draft(result)
+
+    async def save_structured_content_draft(
+        self, structured_content_id: int, *, content_xml: str | None = None,
+        current_version: bool = False, journal_version_id: int | None = None,
+    ) -> dict[str, Any]:
+        self._ensure_write_allowed()
+        if current_version and content_xml is not None:
+            raise InKnowledgeError("current_version only changes status; omit content_xml")
+        if content_xml is not None:
+            self._validate_journal_xml(content_xml)
+        article = await self.get_journal_article(structured_content_id, journal_version_id=journal_version_id)
+        parameters = {"groupId": article["groupId"], "articleId": article["articleId"], "version": article["version"]}
+        if current_version:
+            parameters.update(status=2, articleURL="", serviceContext={})
+            operation = "/journal.journalarticle/update-status"
+        else:
+            parameters.update(
+                folderId=article["folderId"],
+                content=content_xml if content_xml is not None else article["content"],
+                serviceContext={"workflowAction": 2},
+            )
+            operation = "/journal.journalarticle/update-article"
+        result = await self._journal(operation, parameters)
+        return await self._verify_journal_draft(result)
 
     async def create_structured_content(
         self,

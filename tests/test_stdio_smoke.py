@@ -18,7 +18,7 @@ async def test_stdio_server_lists_tools() -> None:
     async with Client(params, read_timeout_seconds=10) as client:
         result = await client.list_tools()
 
-    assert len(result.tools) == 44
+    assert len(result.tools) == 47
     assert any(tool.name == "inknowledge_configuration_status" for tool in result.tools)
     assert any(tool.name == "inknowledge_search" for tool in result.tools)
     assert any(tool.name == "inknowledge_upload_document" for tool in result.tools)
